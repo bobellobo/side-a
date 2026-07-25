@@ -1,60 +1,139 @@
 <script lang="ts">
-	import welcomeFallback from '$lib/images/svelte-welcome.png';
-	import welcome from '$lib/images/svelte-welcome.webp';
+	import { mockAlbums, type Album } from '$lib/albums';
 
-	import Counter from './Counter.svelte';
+	let query = $state('');
+
+	// Client-side filter over mocked data for now. Will be replaced by a
+	// call to an open music catalog API (albums only) once wired up.
+	let results: Album[] = $derived(
+		query.trim() === ''
+			? mockAlbums
+			: mockAlbums.filter(
+					(album) =>
+						album.title.toLowerCase().includes(query.toLowerCase()) ||
+						album.artist.toLowerCase().includes(query.toLowerCase())
+				)
+	);
 </script>
 
 <svelte:head>
-	<title>Home</title>
-	<meta name="description" content="Svelte demo app" />
+	<title>Side A</title>
+	<meta name="description" content="Intentional album listening for the streaming era." />
 </svelte:head>
 
-<section>
-	<h1>
-		<span class="welcome">
-			<picture>
-				<source srcset={welcome} type="image/webp" />
-				<img src={welcomeFallback} alt="Welcome" />
-			</picture>
-		</span>
+<header class="brand">
+	<span class="logo">Side&nbsp;A</span>
+</header>
 
-		to your new<br />SvelteKit app
-	</h1>
+<main>
+	<div class="search">
+		<input
+			type="search"
+			placeholder="Search albums..."
+			bind:value={query}
+			aria-label="Search albums"
+		/>
+	</div>
 
-	<h2>
-		try editing <strong>src/routes/+page.svelte</strong>
-	</h2>
-
-	<Counter />
-</section>
+	<section class="results" aria-label="Album results">
+		{#each results as album (album.id)}
+			<article class="album">
+				<img src={album.cover} alt="{album.title} cover" loading="lazy" />
+				<h2>{album.title}</h2>
+				<p class="artist">{album.artist}</p>
+				<p class="year">{album.year}</p>
+			</article>
+		{:else}
+			<p class="empty">No albums found.</p>
+		{/each}
+	</section>
+</main>
 
 <style>
-	section {
+	.brand {
+		display: flex;
+		justify-content: center;
+		padding: 2rem 1rem 1rem;
+	}
+
+	.logo {
+		font-size: 1.75rem;
+		font-weight: 700;
+		letter-spacing: 0.02em;
+	}
+
+	main {
+		flex: 1;
+		width: 100%;
+		max-width: 64rem;
+		margin: 0 auto;
+		padding: 0 1.5rem 3rem;
+		box-sizing: border-box;
+	}
+
+	.search {
+		display: flex;
+		justify-content: center;
+		margin-bottom: 2rem;
+	}
+
+	.search input {
+		width: 100%;
+		max-width: 32rem;
+		padding: 0.75rem 1rem;
+		font-size: 1rem;
+		border-radius: 999px;
+		border: 1px solid #333;
+		background: #18181b;
+		color: inherit;
+	}
+
+	.search input:focus {
+		outline: 2px solid #6366f1;
+		outline-offset: 2px;
+	}
+
+	.results {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+		gap: 1.5rem;
+	}
+
+	.album {
 		display: flex;
 		flex-direction: column;
-		justify-content: center;
-		align-items: center;
-		flex: 0.6;
+		gap: 0.25rem;
 	}
 
-	h1 {
+	.album img {
 		width: 100%;
+		aspect-ratio: 1 / 1;
+		object-fit: cover;
+		border-radius: 0.5rem;
+		background: #18181b;
 	}
 
-	.welcome {
-		display: block;
-		position: relative;
-		width: 100%;
-		height: 0;
-		padding: 0 0 calc(100% * 495 / 2048) 0;
+	.album h2 {
+		font-size: 0.95rem;
+		font-weight: 600;
+		margin: 0.25rem 0 0;
 	}
 
-	.welcome img {
-		position: absolute;
-		width: 100%;
-		height: 100%;
-		top: 0;
-		display: block;
+	.artist {
+		font-size: 0.85rem;
+		color: #a1a1aa;
+		margin: 0;
+	}
+
+	.year {
+		font-size: 0.75rem;
+		color: #71717a;
+		margin: 0;
+	}
+
+	.empty {
+		grid-column: 1 / -1;
+		text-align: center;
+		color: #71717a;
 	}
 </style>
