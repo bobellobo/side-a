@@ -56,9 +56,9 @@ subscription handles *playing* it.
 
 Open APIs for browsing album references are scarce. Apple Music and Spotify have restricted
 theirs, so we need a source that is well-maintained, accessible, and high in data quality.
-**This choice is deliberately open** — a parallel investigation (task `sidea-api-a1`) is
-producing a recommendation. These docs treat the metadata provider as a swappable decision,
-not a committed one; see the roadmap for how the swappable interface protects that choice.
+The metadata provider stays a swappable decision, not a permanent commitment; see
+[roadmap.md](./roadmap.md) for the current provider and how the swappable interface
+protects that choice.
 
 ## What success feels like
 

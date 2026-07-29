@@ -1,0 +1,23 @@
+# Project agent memory
+
+This file is the project's committed home for project-intrinsic agent knowledge: build, test, release, architecture, and sharp-edge notes that should travel with the code.
+
+- SvelteKit + TypeScript + Vite, package manager is **pnpm**. Key commands: `pnpm check` (types/svelte-check), `pnpm test` (vitest, unit tests colocated as `*.test.ts`), `pnpm build`.
+
+## Data layer architecture
+
+side-a curates album *references* (not tracks). Two deliberately **decoupled** layers:
+
+- **Catalog** (`src/lib/catalog/`): swappable `AlbumProvider` interface (`provider.ts`) yielding `AlbumRef` (provider-namespaced id like `mbid:<uuid>`). `MusicBrainzProvider` (`musicbrainz.ts`) is the primary impl — MusicBrainz release-groups + Cover Art Archive; all query-shaping/ranking (`primarytype:album`, drop secondary-types, earliest original date) stays *inside* the adapter. Outbound calls run server-side via `src/lib/server/catalog.ts` (User-Agent, ~1 req/s throttle, in-memory cache) exposed at `/api/catalog/search` and `/api/catalog/album`. The UI uses `HttpAlbumProvider` (`httpProvider.ts`) against those endpoints.
+- **Deep links** (`src/lib/deeplinks/resolver.ts`): separate `DeepLinkResolver`, independent of the catalog — takes plain `{ artist, title }`. Tier 1 = Spotify/Apple/YouTube search links (zero-dep); Tier 2 = optional exact Apple Music link via iTunes Search API. Swapping the catalog must not touch this layer, and vice-versa.
+
+Extension points left open (not yet built): Discogs provider, Odesli, exact Spotify/YouTube links. Background/rationale: scout report at `/home/tito/agent-workspace/data/sidea-api-a1/report.md`.
+
+Tests stub `fetch` with fixtures from the report — never depend on live network.
+
+## Maintaining this file
+
+Keep this file for knowledge useful to almost every future agent session in this project.
+Do not repeat what the codebase already shows; point to the authoritative file or command instead.
+Prefer rewriting or pruning existing entries over appending new ones.
+When updating this file, preserve this bar for all agents and keep entries concise.
