@@ -1,3 +1,5 @@
+import type { AlbumRef } from './catalog/provider';
+
 export type Album = {
 	id: string;
 	title: string;
@@ -5,6 +7,23 @@ export type Album = {
 	year: number;
 	cover: string;
 };
+
+/**
+ * Adapt a provider-agnostic `AlbumRef` (from any `AlbumProvider`) into the
+ * UI's `Album` shape. Cover art is optional on `AlbumRef`, so fall back to
+ * a deterministic placeholder when absent.
+ */
+export function albumRefToAlbum(ref: AlbumRef): Album {
+	return {
+		id: ref.id,
+		title: ref.title,
+		artist: ref.artist,
+		year: ref.year,
+		cover:
+			ref.cover ??
+			`https://picsum.photos/seed/${encodeURIComponent(ref.id)}/400`
+	};
+}
 
 // Mocked results for UI work. Will be replaced by a call to an open
 // music catalog API (albums only) once the search backend is wired up.
