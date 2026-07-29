@@ -72,7 +72,6 @@ export function isCanonicalAlbum(rg: MbReleaseGroup): boolean {
 export function rankReleaseGroups(groups: MbReleaseGroup[]): MbReleaseGroup[] {
 	return groups
 		.filter(isCanonicalAlbum)
-		.slice()
 		.sort((a, b) => {
 			const scoreDiff = (b.score ?? 0) - (a.score ?? 0);
 			if (scoreDiff !== 0) return scoreDiff;
@@ -180,7 +179,9 @@ export class MusicBrainzProvider implements AlbumProvider {
 		if (provider !== MB_PROVIDER) {
 			throw new Error(`MusicBrainzProvider cannot resolve id from provider "${provider}"`);
 		}
-		const rg = await this.#mbGet<MbReleaseGroup>(`/release-group/${localId}?fmt=json`);
+		const rg = await this.#mbGet<MbReleaseGroup>(
+			`/release-group/${localId}?fmt=json&inc=artist-credits`
+		);
 		const ref = toAlbumRef(rg);
 		const cover = await this.#coverFor(localId);
 		return cover ? { ...ref, cover } : ref;

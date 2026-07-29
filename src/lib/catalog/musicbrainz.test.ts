@@ -185,4 +185,19 @@ describe('MusicBrainzProvider (stubbed fetch)', () => {
 		const provider = new MusicBrainzProvider({ userAgent: 'test/1.0', fetch: vi.fn() as never });
 		await expect(provider.getAlbum('discogs:master:24047')).rejects.toThrow(/cannot resolve/);
 	});
+
+	it('requests artist-credits on the getAlbum lookup so artist is populated', async () => {
+		const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (init?.method === 'HEAD') return new Response(null, { status: 404 });
+			expect(String(input)).toContain('inc=artist-credits');
+			return new Response(JSON.stringify(abbeyRoadGroups[2]), {
+				status: 200,
+				headers: { 'content-type': 'application/json' }
+			});
+		}) as unknown as typeof fetch;
+
+		const provider = new MusicBrainzProvider({ userAgent: 'test/1.0', fetch: fetchStub });
+		const result = await provider.getAlbum('mbid:9162580e-5df4-32de-80cc-f45a8d8a9b1d');
+		expect(result.artist).toBe('The Beatles');
+	});
 });
