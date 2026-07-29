@@ -22,12 +22,12 @@
 
 	async function runSearch(q: string) {
 		const trimmed = q.trim();
+		const seq = ++searchSeq;
 		if (trimmed === '') {
 			results = [];
 			status = 'idle';
 			return;
 		}
-		const seq = ++searchSeq;
 		status = 'loading';
 		try {
 			const found = await provider.searchAlbums(trimmed);

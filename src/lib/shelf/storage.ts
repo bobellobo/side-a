@@ -28,7 +28,10 @@ function parseItems(raw: string | null): ShelfItem[] {
 				typeof item === 'object' &&
 				typeof item.addedAt === 'number' &&
 				!!item.ref &&
-				typeof item.ref.id === 'string'
+				typeof item.ref.id === 'string' &&
+				typeof item.ref.title === 'string' &&
+				typeof item.ref.artist === 'string' &&
+				typeof item.ref.year === 'number'
 		);
 	} catch {
 		return [];
