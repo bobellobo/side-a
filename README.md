@@ -72,6 +72,8 @@ Preview the production build with `pnpm preview`.
 - `pnpm preview`: Preview the production build.
 - `pnpm check`: Sync SvelteKit types and run `svelte-check`.
 - `pnpm check:watch`: Same as `check`, in watch mode.
+- `pnpm test`: Run unit tests (vitest) once.
+- `pnpm test:watch`: Same as `test`, in watch mode.
 
 ## Roadmap
 

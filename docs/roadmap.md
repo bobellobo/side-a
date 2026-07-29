@@ -18,12 +18,11 @@ album-metadata API **behind a swappable provider interface**.
   talks to a concrete API directly.
 - Implement one provider against that interface.
 
-> **Open decision — metadata provider.** Which open API backs Phase 1 is deliberately
-> unresolved. Open APIs for album references are scarce (Apple Music and Spotify have
-> restricted theirs), so we need one that is well-maintained, accessible, and high in data
-> quality. A parallel investigation, **`sidea-api-a1`**, is producing the recommendation.
-> The swappable interface exists precisely so this choice can land — or change — without
-> disrupting later phases. Do not hard-pick a provider ahead of that decision.
+> **Metadata provider — decided.** The `sidea-api-a1` investigation recommended
+> **MusicBrainz** (release-groups + Cover Art Archive) as the Phase 1 provider; Discogs
+> remains a documented fallback, out of scope for now. See `AGENTS.md` for where the
+> implementation lives. The swappable interface still exists so this choice can change
+> later without disrupting other phases.
 
 ## Phase 2 — Curation, browse, sort, random pick
 
@@ -68,5 +67,5 @@ Two seams stay swappable across every phase:
 - **Metadata provider** — the album-metadata API behind a single interface (Phase 1).
 - **Deep-link targets** — one pluggable plugin per streaming platform (Phase 3).
 
-Keeping these behind interfaces is what lets the `sidea-api-a1` provider decision land later,
-lets new streaming platforms be added incrementally, and keeps the core simple.
+Keeping these behind interfaces is what let the `sidea-api-a1` provider decision land without
+disruption, lets new streaming platforms be added incrementally, and keeps the core simple.

@@ -25,8 +25,9 @@ export function albumRefToAlbum(ref: AlbumRef): Album {
 	};
 }
 
-// Mocked results for UI work. Will be replaced by a call to an open
-// music catalog API (albums only) once the search backend is wired up.
+// Mocked results for the page's UI. The catalog backend (HttpAlbumProvider +
+// albumRefToAlbum, see $lib/catalog) is wired up server-side; +page.svelte
+// still needs to be switched over from this mock data to that provider.
 export const mockAlbums: Album[] = [
 	{
 		id: '1',
