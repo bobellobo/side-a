@@ -8,9 +8,23 @@
 
 Intentional album listening for the streaming era.
 
-Most streaming apps are optimized for tracks, playlists, and passive recommendation loops. Side A is a focused app for people who want to browse and choose full albums like they would from a physical shelf.
+Side A is a **digital record shelf**: search, curate, and organize a library of pure
+*album references* — not tracks or playlists — then browse, sort, or roll the dice for a
+pick. To listen, Side A acts as a **remote control**, using universal deep links to open the
+chosen album in your native streaming app (Spotify, Apple Music, YouTube).
 
-This repo is a fresh rebuild on SvelteKit, currently bootstrapped from the SvelteKit demo template as a starting point.
+This repo is a fresh rebuild on SvelteKit, currently bootstrapped from the SvelteKit demo
+template as a starting point.
+
+## Project docs
+
+Start here to understand what Side A is and where it's going:
+
+- [docs/vision.md](docs/vision.md) — the record-shelf vision and the streaming-era problem
+  it solves; the album-first, deep-link-remote model.
+- [docs/goals.md](docs/goals.md) — concrete goals, non-goals, and success criteria.
+- [docs/roadmap.md](docs/roadmap.md) — the phased plan, from swappable album search through
+  Capacitor mobile.
 
 ## Stack
 
@@ -61,6 +75,4 @@ Preview the production build with `pnpm preview`.
 
 ## Roadmap
 
-- Replace the SvelteKit demo scaffolding with the actual Side A UI.
-- Album browsing and selection flow.
-- Persistence layer for saved albums/listening state.
+See [docs/roadmap.md](docs/roadmap.md) for the full phased plan.
