@@ -203,7 +203,7 @@ sudo chmod +x /etc/cron.daily/pocketbase-backup
 
 (For a full snapshot including uploaded files, also copy `/opt/pocketbase/pb_data/storage`.)
 
-**Option B — continuous replication:** for point-in-time durability, run
+**Option C — continuous replication:** for point-in-time durability, run
 [Litestream](https://litestream.io/) against `pb_data/data.db` to stream the SQLite WAL to S3/B2.
 Overkill for a personal shelf, but the option is there.
 

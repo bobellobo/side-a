@@ -237,6 +237,9 @@
 	<section class="panel" aria-label="Your shelf">
 		<div class="shelf-head">
 			<h2 class="panel-title">Your shelf <span class="count">({shelf.size})</span></h2>
+			{#if session.user && shelf.syncError}
+				<p class="note error sync-error" role="alert" title={shelf.syncError}>⚠ Not synced</p>
+			{/if}
 			{#if shelf.size > 0}
 				<div class="controls">
 					<label class="sort">
@@ -572,5 +575,10 @@
 
 	.note.error {
 		color: #fca5a5;
+	}
+
+	.sync-error {
+		margin: 0;
+		font-size: 0.8rem;
 	}
 </style>
