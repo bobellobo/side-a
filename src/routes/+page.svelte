@@ -1,19 +1,69 @@
 <script lang="ts">
-	import { mockAlbums, type Album } from '$lib/albums';
+	import { onMount } from 'svelte';
+	import { HttpAlbumProvider } from '$lib/catalog/httpProvider';
+	import type { AlbumRef } from '$lib/catalog/provider';
+	import { albumRefToAlbum } from '$lib/albums';
+	import { ShelfStore } from '$lib/shelf/store.svelte';
+	import { SORT_ORDERS } from '$lib/shelf/shelf';
+
+	const provider = new HttpAlbumProvider();
+	const shelf = new ShelfStore();
+
+	const SEARCH_DEBOUNCE_MS = 350;
 
 	let query = $state('');
+	let results = $state<AlbumRef[]>([]);
+	let status = $state<'idle' | 'loading' | 'loaded' | 'error'>('idle');
+	let errorMessage = $state('');
 
-	// Client-side filter over mocked data for now. Will be replaced by a
-	// call to an open music catalog API (albums only) once wired up.
-	let results: Album[] = $derived(
-		query.trim() === ''
-			? mockAlbums
-			: mockAlbums.filter(
-					(album) =>
-						album.title.toLowerCase().includes(query.toLowerCase()) ||
-						album.artist.toLowerCase().includes(query.toLowerCase())
-				)
-	);
+	let debounce: ReturnType<typeof setTimeout> | undefined;
+	// Guards against out-of-order responses clobbering newer ones.
+	let searchSeq = 0;
+
+	async function runSearch(q: string) {
+		const trimmed = q.trim();
+		const seq = ++searchSeq;
+		if (trimmed === '') {
+			results = [];
+			status = 'idle';
+			return;
+		}
+		status = 'loading';
+		try {
+			const found = await provider.searchAlbums(trimmed);
+			if (seq !== searchSeq) return; // a newer search superseded this one
+			results = found;
+			status = 'loaded';
+		} catch (err) {
+			if (seq !== searchSeq) return;
+			errorMessage = err instanceof Error ? err.message : 'Search failed';
+			status = 'error';
+		}
+	}
+
+	function onInput() {
+		clearTimeout(debounce);
+		const q = query;
+		debounce = setTimeout(() => runSearch(q), SEARCH_DEBOUNCE_MS);
+	}
+
+	onMount(() => () => clearTimeout(debounce));
+
+	// The shelf, ordered by the currently selected sort control.
+	const shelfView = $derived(shelf.sorted.map((entry) => albumRefToAlbum(entry.ref)));
+
+	function rollDice() {
+		const pick = shelf.rollDice();
+		if (pick && typeof document !== 'undefined') {
+			// Scroll the highlighted album into view for the "picked" moment.
+			requestAnimationFrame(() => {
+				document.getElementById(`shelf-${pick.ref.id}`)?.scrollIntoView({
+					behavior: 'smooth',
+					block: 'center'
+				});
+			});
+		}
+	}
 </script>
 
 <svelte:head>
@@ -31,21 +81,79 @@
 			type="search"
 			placeholder="Search albums..."
 			bind:value={query}
+			oninput={onInput}
 			aria-label="Search albums"
 		/>
 	</div>
 
-	<section class="results" aria-label="Album results">
-		{#each results as album (album.id)}
-			<article class="album">
-				<img src={album.cover} alt="{album.title} cover" loading="lazy" />
-				<h2>{album.title}</h2>
-				<p class="artist">{album.artist}</p>
-				<p class="year">{album.year}</p>
-			</article>
+	<section class="panel" aria-label="Album search results">
+		<h2 class="panel-title">Search</h2>
+		{#if status === 'loading'}
+			<p class="note" role="status">Searching…</p>
+		{:else if status === 'error'}
+			<p class="note error" role="alert">Something went wrong. {errorMessage}</p>
+		{:else if status === 'idle'}
+			<p class="note">Search for an album to add it to your shelf.</p>
+		{:else if results.length === 0}
+			<p class="note">No albums found for "{query}".</p>
 		{:else}
-			<p class="empty">No albums found.</p>
-		{/each}
+			<div class="results">
+				{#each results as ref (ref.id)}
+					{@const album = albumRefToAlbum(ref)}
+					{@const onShelf = shelf.has(ref.id)}
+					<article class="album">
+						<img src={album.cover} alt="{album.title} cover" loading="lazy" />
+						<h3>{album.title}</h3>
+						<p class="artist">{album.artist}</p>
+						<p class="year">{album.year}</p>
+						{#if onShelf}
+							<span class="badge" aria-label="Already on your shelf">On shelf ✓</span>
+						{:else}
+							<button class="action" onclick={() => shelf.add(ref)}>Add to shelf</button>
+						{/if}
+					</article>
+				{/each}
+			</div>
+		{/if}
+	</section>
+
+	<section class="panel" aria-label="Your shelf">
+		<div class="shelf-head">
+			<h2 class="panel-title">Your shelf <span class="count">({shelf.size})</span></h2>
+			{#if shelf.size > 0}
+				<div class="controls">
+					<label class="sort">
+						Sort
+						<select bind:value={shelf.sortOrder} aria-label="Sort shelf">
+							{#each SORT_ORDERS as opt (opt.value)}
+								<option value={opt.value}>{opt.label}</option>
+							{/each}
+						</select>
+					</label>
+					<button class="action dice" onclick={rollDice}>🎲 Roll the dice</button>
+				</div>
+			{/if}
+		</div>
+
+		{#if shelf.size === 0}
+			<p class="note">Your shelf is empty. Add albums from search to start your collection.</p>
+		{:else}
+			<div class="results">
+				{#each shelfView as album (album.id)}
+					<article
+						class="album"
+						id="shelf-{album.id}"
+						class:picked={shelf.pickedId === album.id}
+					>
+						<img src={album.cover} alt="{album.title} cover" loading="lazy" />
+						<h3>{album.title}</h3>
+						<p class="artist">{album.artist}</p>
+						<p class="year">{album.year}</p>
+						<button class="action remove" onclick={() => shelf.remove(album.id)}>Remove</button>
+					</article>
+				{/each}
+			</div>
+		{/if}
 	</section>
 </main>
 
@@ -74,7 +182,7 @@
 	.search {
 		display: flex;
 		justify-content: center;
-		margin-bottom: 2rem;
+		margin-bottom: 2.5rem;
 	}
 
 	.search input {
@@ -93,6 +201,57 @@
 		outline-offset: 2px;
 	}
 
+	.panel {
+		margin-bottom: 3rem;
+	}
+
+	.panel-title {
+		font-size: 1.1rem;
+		font-weight: 600;
+		margin: 0 0 1rem;
+	}
+
+	.count {
+		color: #71717a;
+		font-weight: 400;
+	}
+
+	.shelf-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		margin-bottom: 1rem;
+	}
+
+	.shelf-head .panel-title {
+		margin: 0;
+	}
+
+	.controls {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+	}
+
+	.sort {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		font-size: 0.85rem;
+		color: #a1a1aa;
+	}
+
+	.sort select {
+		padding: 0.4rem 0.6rem;
+		border-radius: 0.5rem;
+		border: 1px solid #333;
+		background: #18181b;
+		color: inherit;
+		font-size: 0.85rem;
+	}
+
 	.results {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
@@ -103,6 +262,13 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.25rem;
+		border-radius: 0.6rem;
+		transition: box-shadow 0.2s ease;
+	}
+
+	.album.picked {
+		outline: 2px solid #6366f1;
+		outline-offset: 6px;
 	}
 
 	.album img {
@@ -113,7 +279,7 @@
 		background: #18181b;
 	}
 
-	.album h2 {
+	.album h3 {
 		font-size: 0.95rem;
 		font-weight: 600;
 		margin: 0.25rem 0 0;
@@ -128,12 +294,44 @@
 	.year {
 		font-size: 0.75rem;
 		color: #71717a;
-		margin: 0;
+		margin: 0 0 0.25rem;
 	}
 
-	.empty {
-		grid-column: 1 / -1;
-		text-align: center;
+	.action {
+		align-self: flex-start;
+		padding: 0.35rem 0.7rem;
+		font-size: 0.8rem;
+		border-radius: 999px;
+		border: 1px solid #333;
+		background: #18181b;
+		color: inherit;
+		cursor: pointer;
+	}
+
+	.action:hover {
+		border-color: #6366f1;
+	}
+
+	.action.dice {
+		align-self: auto;
+	}
+
+	.action.remove {
+		color: #a1a1aa;
+	}
+
+	.badge {
+		align-self: flex-start;
+		padding: 0.35rem 0.7rem;
+		font-size: 0.8rem;
+		color: #86efac;
+	}
+
+	.note {
 		color: #71717a;
+	}
+
+	.note.error {
+		color: #fca5a5;
 	}
 </style>

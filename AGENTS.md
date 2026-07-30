@@ -13,6 +13,16 @@ side-a curates album *references* (not tracks). Two deliberately **decoupled** l
 
 Extension points left open (not yet built): Discogs provider, Odesli, exact Spotify/YouTube links. Background/rationale: scout report at `/home/tito/agent-workspace/data/sidea-api-a1/report.md`.
 
+## Shelf (personal library) — Phase 2
+
+The curated library lives in `src/lib/shelf/`, also **decoupled** from the catalog:
+
+- **Pure logic** (`shelf.ts`): `ShelfItem` (`{ ref: AlbumRef, addedAt }`), add/remove/dedupe (by provider id), `sortShelf` (artist/title/year/recent), `randomPick(items, rng)`. All side-effect-free and unit-tested (`shelf.test.ts`).
+- **Persistence seam** (`storage.ts`): swappable `ShelfStorage` interface with `LocalStorageShelfStorage` (browser) + `MemoryShelfStorage` (SSR/tests); `createShelfStorage()` picks by env. Phase 4 swaps in a remote impl without touching the store/UI.
+- **Reactive store** (`store.svelte.ts`): `ShelfStore` runes class wrapping the pure logic + storage; every mutation persists. Inject a `ShelfStorage` to test/swap.
+
+`src/routes/+page.svelte` drives real search via `HttpAlbumProvider` (debounced, with loading/empty/error states) and hosts the shelf browse/sort/roll-dice UI. Phase 3 will hang the `DeepLinkResolver` off a selected shelf item.
+
 Tests stub `fetch` with fixtures from the report — never depend on live network.
 
 ## Maintaining this file
