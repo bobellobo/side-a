@@ -21,7 +21,7 @@ The curated library lives in `src/lib/shelf/`, also **decoupled** from the catal
 - **Persistence seam** (`storage.ts`): swappable `ShelfStorage` interface with `LocalStorageShelfStorage` (browser) + `MemoryShelfStorage` (SSR/tests); `createShelfStorage()` picks by env. Phase 4 swaps in a remote impl without touching the store/UI.
 - **Reactive store** (`store.svelte.ts`): `ShelfStore` runes class wrapping the pure logic + storage; every mutation persists. Inject a `ShelfStorage` to test/swap.
 
-`src/routes/+page.svelte` drives real search via `HttpAlbumProvider` (debounced, with loading/empty/error states) and hosts the shelf browse/sort/roll-dice UI. Phase 3 will hang the `DeepLinkResolver` off a selected shelf item.
+`src/routes/+page.svelte` drives real search via `HttpAlbumProvider` (debounced, with loading/empty/error states) and hosts the shelf browse/sort/roll-dice UI, plus the `DeepLinkResolver`-backed "Open in…" affordance on a selected shelf item (see Deep links above).
 
 Tests stub `fetch` with fixtures from the report — never depend on live network.
 
