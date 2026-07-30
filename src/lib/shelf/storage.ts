@@ -1,38 +1,51 @@
 /**
  * Persistence seam for the shelf.
  *
- * The shelf is stored locally for now (Phase 2). Phase 4 adds durable,
- * cross-device sync — so persistence sits behind this small `ShelfStorage`
- * interface and the UI/store only ever talk to the interface. Swapping the
- * localStorage implementation for a remote-backed one later must not touch
- * the store or the UI. Loose coupling is a hard project rule.
+ * The shelf is stored locally for now (Phase 2) and durably/cross-device from
+ * Phase 4 — so persistence sits behind this small `ShelfStorage` interface and
+ * the UI/store only ever talk to the interface. Swapping the localStorage
+ * implementation for a remote-backed one (`PocketBaseShelfStorage`,
+ * `./pocketbase`) must not touch the store or the UI. Loose coupling is a hard
+ * project rule.
+ *
+ * The methods are **async** (`Promise`-returning): local backends resolve
+ * immediately, but a remote backend does network I/O, and the seam must not
+ * leak which one is behind it. See `store.svelte.ts` for the async hydration.
  */
 import type { ShelfItem } from './shelf';
 
 export interface ShelfStorage {
-	/** Load the persisted shelf. Returns an empty array when nothing/invalid. */
-	load(): ShelfItem[];
+	/** Load the persisted shelf. Resolves to an empty array when nothing/invalid. */
+	load(): Promise<ShelfItem[]>;
 	/** Persist the full shelf, replacing any previous state. */
-	save(items: readonly ShelfItem[]): void;
+	save(items: readonly ShelfItem[]): Promise<void>;
 }
 
-/** Basic structural validation so corrupt/foreign data never crashes the UI. */
+/**
+ * Structural validation over an already-parsed value so corrupt/foreign data
+ * never crashes the UI. Exported so remote backends (`./pocketbase`) reuse the
+ * exact same guard on data that arrives, already-parsed, from the network.
+ */
+export function sanitizeItems(data: unknown): ShelfItem[] {
+	if (!Array.isArray(data)) return [];
+	return data.filter(
+		(item): item is ShelfItem =>
+			!!item &&
+			typeof item === 'object' &&
+			typeof item.addedAt === 'number' &&
+			!!item.ref &&
+			typeof item.ref.id === 'string' &&
+			typeof item.ref.title === 'string' &&
+			typeof item.ref.artist === 'string' &&
+			typeof item.ref.year === 'number'
+	);
+}
+
+/** Parse + validate a JSON string from string-keyed storage (localStorage). */
 function parseItems(raw: string | null): ShelfItem[] {
 	if (!raw) return [];
 	try {
-		const data = JSON.parse(raw);
-		if (!Array.isArray(data)) return [];
-		return data.filter(
-			(item): item is ShelfItem =>
-				!!item &&
-				typeof item === 'object' &&
-				typeof item.addedAt === 'number' &&
-				!!item.ref &&
-				typeof item.ref.id === 'string' &&
-				typeof item.ref.title === 'string' &&
-				typeof item.ref.artist === 'string' &&
-				typeof item.ref.year === 'number'
-		);
+		return sanitizeItems(JSON.parse(raw));
 	} catch {
 		return [];
 	}
@@ -62,7 +75,7 @@ export class LocalStorageShelfStorage implements ShelfStorage {
 		}
 	}
 
-	load(): ShelfItem[] {
+	async load(): Promise<ShelfItem[]> {
 		const store = this.#storage();
 		if (!store) return [];
 		try {
@@ -72,7 +85,7 @@ export class LocalStorageShelfStorage implements ShelfStorage {
 		}
 	}
 
-	save(items: readonly ShelfItem[]): void {
+	async save(items: readonly ShelfItem[]): Promise<void> {
 		const store = this.#storage();
 		if (!store) return;
 		try {
@@ -91,11 +104,11 @@ export class MemoryShelfStorage implements ShelfStorage {
 		this.#items = [...initial];
 	}
 
-	load(): ShelfItem[] {
+	async load(): Promise<ShelfItem[]> {
 		return [...this.#items];
 	}
 
-	save(items: readonly ShelfItem[]): void {
+	async save(items: readonly ShelfItem[]): Promise<void> {
 		this.#items = [...items];
 	}
 }

@@ -25,6 +25,8 @@ Start here to understand what Side A is and where it's going:
 - [docs/goals.md](docs/goals.md) — concrete goals, non-goals, and success criteria.
 - [docs/roadmap.md](docs/roadmap.md) — the phased plan, from swappable album search through
   Capacitor mobile.
+- [docs/deployment/pocketbase.md](docs/deployment/pocketbase.md) — operator runbook for the
+  self-hosted PocketBase sync backend (Phase 4 durable persistence + cross-device auth).
 
 ## Stack
 
@@ -62,6 +64,13 @@ pnpm build
 ```
 
 Preview the production build with `pnpm preview`.
+
+### Optional: cross-device sync (Phase 4)
+
+Sign-in and shelf sync are backed by a self-hosted **PocketBase** instance. Set
+`PUBLIC_POCKETBASE_URL` (see [.env.example](.env.example)) to your HTTPS PocketBase origin to enable
+it; leave it unset and the app runs in anonymous, local-only mode. Standing up the backend is a
+one-time operator task — follow [docs/deployment/pocketbase.md](docs/deployment/pocketbase.md).
 
 > To deploy, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
 

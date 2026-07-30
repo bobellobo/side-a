@@ -4,6 +4,7 @@ import {
 	LocalStorageShelfStorage,
 	MemoryShelfStorage,
 	SHELF_STORAGE_KEY,
+	sanitizeItems,
 	type ShelfStorage
 } from './storage';
 import type { ShelfItem } from './shelf';
@@ -28,16 +29,16 @@ class FakeLocalStorage {
 }
 
 describe('MemoryShelfStorage', () => {
-	it('round-trips items and isolates saved snapshots', () => {
+	it('round-trips items and isolates saved snapshots', async () => {
 		const storage: ShelfStorage = new MemoryShelfStorage();
-		expect(storage.load()).toEqual([]);
+		expect(await storage.load()).toEqual([]);
 		const items = [item('mbid:1')];
-		storage.save(items);
-		const loaded = storage.load();
+		await storage.save(items);
+		const loaded = await storage.load();
 		expect(loaded).toEqual(items);
 		// mutating the returned array must not affect stored state
 		loaded.push(item('mbid:2'));
-		expect(storage.load()).toHaveLength(1);
+		expect(await storage.load()).toHaveLength(1);
 	});
 });
 
@@ -46,35 +47,48 @@ describe('LocalStorageShelfStorage', () => {
 		(globalThis as { localStorage?: unknown }).localStorage = new FakeLocalStorage();
 	});
 
-	it('persists items across instances (simulating a reload)', () => {
+	it('persists items across instances (simulating a reload)', async () => {
 		const a = new LocalStorageShelfStorage();
-		a.save([item('mbid:1'), item('mbid:2')]);
+		await a.save([item('mbid:1'), item('mbid:2')]);
 		const b = new LocalStorageShelfStorage();
-		expect(b.load().map((i) => i.ref.id)).toEqual(['mbid:1', 'mbid:2']);
+		expect((await b.load()).map((i) => i.ref.id)).toEqual(['mbid:1', 'mbid:2']);
 	});
 
-	it('returns [] for empty, malformed, or non-array data', () => {
+	it('returns [] for empty, malformed, or non-array data', async () => {
 		const storage = new LocalStorageShelfStorage();
-		expect(storage.load()).toEqual([]);
+		expect(await storage.load()).toEqual([]);
 		localStorage.setItem(SHELF_STORAGE_KEY, 'not json');
-		expect(storage.load()).toEqual([]);
+		expect(await storage.load()).toEqual([]);
 		localStorage.setItem(SHELF_STORAGE_KEY, '{"not":"array"}');
-		expect(storage.load()).toEqual([]);
+		expect(await storage.load()).toEqual([]);
 	});
 
-	it('drops structurally invalid entries', () => {
+	it('drops structurally invalid entries', async () => {
 		const storage = new LocalStorageShelfStorage();
 		localStorage.setItem(
 			SHELF_STORAGE_KEY,
 			JSON.stringify([item('mbid:1'), { bogus: true }, { ref: {}, addedAt: 'x' }])
 		);
-		expect(storage.load().map((i) => i.ref.id)).toEqual(['mbid:1']);
+		expect((await storage.load()).map((i) => i.ref.id)).toEqual(['mbid:1']);
 	});
 
-	it('degrades to empty when localStorage is unavailable', () => {
+	it('degrades to empty when localStorage is unavailable', async () => {
 		delete (globalThis as { localStorage?: unknown }).localStorage;
 		const storage = new LocalStorageShelfStorage();
-		expect(storage.load()).toEqual([]);
-		expect(() => storage.save([item('mbid:1')])).not.toThrow();
+		expect(await storage.load()).toEqual([]);
+		await expect(storage.save([item('mbid:1')])).resolves.not.toThrow();
+	});
+});
+
+describe('sanitizeItems (shared network/remote guard)', () => {
+	it('keeps only structurally valid entries from an already-parsed value', () => {
+		const raw = [item('mbid:1'), { bogus: true }, { ref: { id: 'x' }, addedAt: 2 }, null];
+		expect(sanitizeItems(raw).map((i) => i.ref.id)).toEqual(['mbid:1']);
+	});
+
+	it('returns [] for non-array input', () => {
+		expect(sanitizeItems(undefined)).toEqual([]);
+		expect(sanitizeItems('nope')).toEqual([]);
+		expect(sanitizeItems({ items: [] })).toEqual([]);
 	});
 });

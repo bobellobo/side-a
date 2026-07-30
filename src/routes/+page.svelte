@@ -1,15 +1,51 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { HttpAlbumProvider } from '$lib/catalog/httpProvider';
 	import type { AlbumRef } from '$lib/catalog/provider';
 	import { albumRefToAlbum } from '$lib/albums';
 	import { ShelfStore } from '$lib/shelf/store.svelte';
 	import { SORT_ORDERS } from '$lib/shelf/shelf';
+	import { SessionStore } from '$lib/shelf/session.svelte';
+	import { PocketBaseShelfStorage } from '$lib/shelf/pocketbase';
+	import { createShelfStorage } from '$lib/shelf/storage';
 	import { DeepLinkResolver, type DeepLink } from '$lib/deeplinks/resolver';
 
 	const provider = new HttpAlbumProvider();
 	const shelf = new ShelfStore();
+	const session = new SessionStore();
 	const deepLinks = new DeepLinkResolver();
+
+	// Persistence backend follows auth: anonymous users keep the local shelf;
+	// signing in upgrades to the synced PocketBase backend (carrying the local
+	// shelf across so nothing is lost), and signing out drops back to local.
+	// The effect also performs the first async hydration on mount.
+	$effect(() => {
+		const user = session.user; // the only dependency: react to auth changes
+		// Untrack the swap so reading the store's items inside useStorage() doesn't
+		// make this effect re-run on every add/remove.
+		untrack(() => {
+			const client = session.shelfClient;
+			if (user && client) {
+				void shelf.useStorage(new PocketBaseShelfStorage(client), { carryOver: true });
+			} else {
+				void shelf.useStorage(createShelfStorage());
+			}
+		});
+	});
+
+	// Auth form state (email/password is the guaranteed tier-1 sign-in path).
+	let authEmail = $state('');
+	let authPassword = $state('');
+	let authMode = $state<'signin' | 'register'>('signin');
+
+	async function submitAuth(event: SubmitEvent) {
+		event.preventDefault();
+		const ok =
+			authMode === 'signin'
+				? await session.signIn(authEmail, authPassword)
+				: await session.register(authEmail, authPassword);
+		if (ok) authPassword = '';
+	}
 
 	const SEARCH_DEBOUNCE_MS = 350;
 
@@ -112,6 +148,48 @@
 
 <header class="brand">
 	<span class="logo">Side&nbsp;A</span>
+	{#if session.available}
+		<div class="account">
+			{#if session.user}
+				<span class="who" title={session.user.email}>Synced · {session.user.email}</span>
+				<button class="action" onclick={() => session.signOut()}>Sign out</button>
+			{:else}
+				<form class="auth" onsubmit={submitAuth}>
+					<input
+						type="email"
+						name="email"
+						autocomplete="email"
+						placeholder="you@example.com"
+						bind:value={authEmail}
+						aria-label="Email"
+						required
+					/>
+					<input
+						type="password"
+						name="password"
+						autocomplete={authMode === 'signin' ? 'current-password' : 'new-password'}
+						placeholder="Password"
+						bind:value={authPassword}
+						aria-label="Password"
+						required
+					/>
+					<button class="action" type="submit" disabled={session.busy}>
+						{authMode === 'signin' ? 'Sign in' : 'Create account'}
+					</button>
+					<button
+						class="link"
+						type="button"
+						onclick={() => (authMode = authMode === 'signin' ? 'register' : 'signin')}
+					>
+						{authMode === 'signin' ? 'Create account' : 'Have an account? Sign in'}
+					</button>
+				</form>
+			{/if}
+			{#if session.error}
+				<p class="note error auth-error" role="alert">{session.error}</p>
+			{/if}
+		</div>
+	{/if}
 </header>
 
 <main>
@@ -174,8 +252,15 @@
 			{/if}
 		</div>
 
-		{#if shelf.size === 0}
-			<p class="note">Your shelf is empty. Add albums from search to start your collection.</p>
+		{#if shelf.loading && !shelf.ready}
+			<p class="note" role="status">Loading your shelf…</p>
+		{:else if shelf.size === 0}
+			<p class="note">
+				Your shelf is empty. Add albums from search to start your collection.
+				{#if session.available && !session.user}
+					<br />Sign in to sync it across your devices.
+				{/if}
+			</p>
 		{:else}
 			<div class="results">
 				{#each shelfView as album (album.id)}
@@ -223,14 +308,70 @@
 <style>
 	.brand {
 		display: flex;
-		justify-content: center;
-		padding: 2rem 1rem 1rem;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		padding: 2rem 1.5rem 1rem;
+		max-width: 64rem;
+		margin: 0 auto;
+		box-sizing: border-box;
 	}
 
 	.logo {
 		font-size: 1.75rem;
 		font-weight: 700;
 		letter-spacing: 0.02em;
+	}
+
+	.account {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
+	.who {
+		font-size: 0.8rem;
+		color: #86efac;
+		max-width: 16rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.auth {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem;
+	}
+
+	.auth input {
+		padding: 0.4rem 0.6rem;
+		font-size: 0.8rem;
+		border-radius: 0.5rem;
+		border: 1px solid #333;
+		background: #18181b;
+		color: inherit;
+		min-width: 9rem;
+	}
+
+	.link {
+		background: none;
+		border: none;
+		color: #a1a1aa;
+		font-size: 0.75rem;
+		text-decoration: underline;
+		cursor: pointer;
+		padding: 0.25rem;
+	}
+
+	.auth-error {
+		flex-basis: 100%;
+		margin: 0;
+		font-size: 0.75rem;
+		text-align: right;
 	}
 
 	main {
