@@ -5,9 +5,11 @@
 	import { albumRefToAlbum } from '$lib/albums';
 	import { ShelfStore } from '$lib/shelf/store.svelte';
 	import { SORT_ORDERS } from '$lib/shelf/shelf';
+	import { DeepLinkResolver, type DeepLink } from '$lib/deeplinks/resolver';
 
 	const provider = new HttpAlbumProvider();
 	const shelf = new ShelfStore();
+	const deepLinks = new DeepLinkResolver();
 
 	const SEARCH_DEBOUNCE_MS = 350;
 
@@ -48,6 +50,43 @@
 	}
 
 	onMount(() => () => clearTimeout(debounce));
+
+	// The shelf item the user has selected to "open in" a streaming app.
+	let selectedId = $state<string | null>(null);
+	// Tier-1 search links are guaranteed and network-free; tier-2 exact links
+	// (Apple Music today) upgrade in place when the best-effort lookup lands.
+	let openLinks = $state<DeepLink[]>([]);
+	let openSeq = 0;
+
+	const PLATFORM_LABELS = Object.fromEntries(
+		deepLinks.platforms.map((p) => [p.platform, p.label])
+	);
+
+	async function selectForOpen(album: { id: string; artist: string; title: string }) {
+		if (selectedId === album.id) {
+			// Toggle the panel closed on re-click.
+			selectedId = null;
+			openLinks = [];
+			return;
+		}
+		const seq = ++openSeq;
+		selectedId = album.id;
+		const query = { artist: album.artist, title: album.title };
+		// Show guaranteed tier-1 links immediately, no waiting on the network.
+		openLinks = deepLinks.searchLinks(query);
+		try {
+			const exact = await deepLinks.exactLinks(query);
+			if (seq !== openSeq) return; // a newer selection superseded this one
+			// Prefer an exact link over the search link for the same platform.
+			const exactPlatforms = new Set(exact.map((l) => l.platform));
+			openLinks = [
+				...exact,
+				...deepLinks.searchLinks(query).filter((l) => !exactPlatforms.has(l.platform))
+			];
+		} catch {
+			// Tier-1 links already shown; best-effort tier-2 simply doesn't upgrade.
+		}
+	}
 
 	// The shelf, ordered by the currently selected sort control.
 	const shelfView = $derived(shelf.sorted.map((entry) => albumRefToAlbum(entry.ref)));
@@ -149,7 +188,31 @@
 						<h3>{album.title}</h3>
 						<p class="artist">{album.artist}</p>
 						<p class="year">{album.year}</p>
-						<button class="action remove" onclick={() => shelf.remove(album.id)}>Remove</button>
+						<div class="row">
+							<button
+								class="action"
+								aria-expanded={selectedId === album.id}
+								onclick={() => selectForOpen(album)}
+							>
+								{selectedId === album.id ? 'Close' : '▶ Open in…'}
+							</button>
+							<button class="action remove" onclick={() => shelf.remove(album.id)}>Remove</button>
+						</div>
+						{#if selectedId === album.id}
+							<div class="open-links" aria-label="Open {album.title} in a streaming app">
+								{#each openLinks as link (link.platform)}
+									<a
+										class="open-link"
+										href={link.url}
+										target="_blank"
+										rel="noopener noreferrer"
+									>
+										{PLATFORM_LABELS[link.platform] ?? link.platform}
+										{#if link.kind === 'exact'}<span class="exact" title="Exact album link">✓</span>{/if}
+									</a>
+								{/each}
+							</div>
+						{/if}
 					</article>
 				{/each}
 			</div>
@@ -318,6 +381,41 @@
 
 	.action.remove {
 		color: #a1a1aa;
+	}
+
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		margin-top: 0.25rem;
+	}
+
+	.open-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+		margin-top: 0.5rem;
+	}
+
+	.open-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		padding: 0.3rem 0.6rem;
+		font-size: 0.75rem;
+		border-radius: 999px;
+		border: 1px solid #333;
+		background: #18181b;
+		color: inherit;
+		text-decoration: none;
+	}
+
+	.open-link:hover {
+		border-color: #6366f1;
+	}
+
+	.open-link .exact {
+		color: #86efac;
 	}
 
 	.badge {
