@@ -26,5 +26,6 @@ export function albumRefToAlbum(ref: AlbumRef): Album {
 }
 
 // Search results and the shelf are driven by the real catalog now:
-// +page.svelte queries `HttpAlbumProvider` (see $lib/catalog) and adapts
+// the Shelf and Search routes consume the shared `HttpAlbumProvider`
+// (see $lib/catalog, instantiated once in +layout.svelte) and adapt
 // each `AlbumRef` with `albumRefToAlbum` above.
