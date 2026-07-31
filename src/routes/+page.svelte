@@ -1,106 +1,32 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
-	import { HttpAlbumProvider } from '$lib/catalog/httpProvider';
-	import type { AlbumRef } from '$lib/catalog/provider';
+	import { getAppContext } from '$lib/appContext';
 	import { albumRefToAlbum } from '$lib/albums';
-	import { ShelfStore } from '$lib/shelf/store.svelte';
 	import { SORT_ORDERS } from '$lib/shelf/shelf';
-	import { SessionStore } from '$lib/shelf/session.svelte';
-	import { PocketBaseShelfStorage } from '$lib/shelf/pocketbase';
-	import { createShelfStorage } from '$lib/shelf/storage';
-	import { DeepLinkResolver, type DeepLink } from '$lib/deeplinks/resolver';
+	import { orderByPreferred } from '$lib/prefs/prefs';
+	import { type DeepLink } from '$lib/deeplinks/resolver';
+	import Cover from '$lib/components/Cover.svelte';
 
-	const provider = new HttpAlbumProvider();
-	const shelf = new ShelfStore();
-	const session = new SessionStore();
-	const deepLinks = new DeepLinkResolver();
+	const { shelf, session, prefs, deepLinks } = getAppContext();
 
-	// Persistence backend follows auth: anonymous users keep the local shelf;
-	// signing in upgrades to the synced PocketBase backend (carrying the local
-	// shelf across so nothing is lost), and signing out drops back to local.
-	// The effect also performs the first async hydration on mount.
-	$effect(() => {
-		const user = session.user; // the only dependency: react to auth changes
-		// Untrack the swap so reading the store's items inside useStorage() doesn't
-		// make this effect re-run on every add/remove.
-		untrack(() => {
-			const client = session.shelfClient;
-			if (user && client) {
-				void shelf.useStorage(new PocketBaseShelfStorage(client), { carryOver: true });
-			} else {
-				void shelf.useStorage(createShelfStorage());
-			}
-		});
-	});
-
-	// Auth form state (email/password is the guaranteed tier-1 sign-in path).
-	let authEmail = $state('');
-	let authPassword = $state('');
-	let authMode = $state<'signin' | 'register'>('signin');
-
-	async function submitAuth(event: SubmitEvent) {
-		event.preventDefault();
-		const ok =
-			authMode === 'signin'
-				? await session.signIn(authEmail, authPassword)
-				: await session.register(authEmail, authPassword);
-		if (ok) authPassword = '';
-	}
-
-	const SEARCH_DEBOUNCE_MS = 350;
-
-	let query = $state('');
-	let results = $state<AlbumRef[]>([]);
-	let status = $state<'idle' | 'loading' | 'loaded' | 'error'>('idle');
-	let errorMessage = $state('');
-
-	let debounce: ReturnType<typeof setTimeout> | undefined;
-	// Guards against out-of-order responses clobbering newer ones.
-	let searchSeq = 0;
-
-	async function runSearch(q: string) {
-		const trimmed = q.trim();
-		const seq = ++searchSeq;
-		if (trimmed === '') {
-			results = [];
-			status = 'idle';
-			return;
-		}
-		status = 'loading';
-		try {
-			const found = await provider.searchAlbums(trimmed);
-			if (seq !== searchSeq) return; // a newer search superseded this one
-			results = found;
-			status = 'loaded';
-		} catch (err) {
-			if (seq !== searchSeq) return;
-			errorMessage = err instanceof Error ? err.message : 'Search failed';
-			status = 'error';
-		}
-	}
-
-	function onInput() {
-		clearTimeout(debounce);
-		const q = query;
-		debounce = setTimeout(() => runSearch(q), SEARCH_DEBOUNCE_MS);
-	}
-
-	onMount(() => () => clearTimeout(debounce));
-
-	// The shelf item the user has selected to "open in" a streaming app.
-	let selectedId = $state<string | null>(null);
-	// Tier-1 search links are guaranteed and network-free; tier-2 exact links
-	// (Apple Music today) upgrade in place when the best-effort lookup lands.
-	let openLinks = $state<DeepLink[]>([]);
-	let openSeq = 0;
-
-	const PLATFORM_LABELS = Object.fromEntries(
+	const PLATFORM_LABELS: Record<string, string> = Object.fromEntries(
 		deepLinks.platforms.map((p) => [p.platform, p.label])
 	);
 
+	// The shelf, ordered by the currently selected sort control.
+	const shelfView = $derived(shelf.sorted.map((entry) => albumRefToAlbum(entry.ref)));
+
+	// ---- "Open in…" deep links -------------------------------------------
+	// The shelf item selected for streaming, its raw resolved links (tier-1
+	// immediately, tier-2 exact upgrading in place), and the display order —
+	// derived so the preferred-platform preference reorders links live.
+	let selectedId = $state<string | null>(null);
+	let openLinks = $state<DeepLink[]>([]);
+	let openSeq = 0;
+
+	const displayLinks = $derived(orderByPreferred(openLinks, prefs.preferredPlatform));
+
 	async function selectForOpen(album: { id: string; artist: string; title: string }) {
 		if (selectedId === album.id) {
-			// Toggle the panel closed on re-click.
 			selectedId = null;
 			openLinks = [];
 			return;
@@ -124,9 +50,6 @@
 		}
 	}
 
-	// The shelf, ordered by the currently selected sort control.
-	const shelfView = $derived(shelf.sorted.map((entry) => albumRefToAlbum(entry.ref)));
-
 	function rollDice() {
 		const pick = shelf.rollDice();
 		if (pick && typeof document !== 'undefined') {
@@ -141,444 +64,289 @@
 	}
 </script>
 
-<svelte:head>
-	<title>Side A</title>
-	<meta name="description" content="Intentional album listening for the streaming era." />
-</svelte:head>
+<section class="shelf">
+	<header class="shelf__head">
+		<div class="shelf__title">
+			<h1>Your shelf</h1>
+			<span class="mono shelf__count">{shelf.size} {shelf.size === 1 ? 'record' : 'records'}</span>
+			{#if session.user && shelf.syncError}
+				<span class="note--error sync-flag" role="alert" title={shelf.syncError}>⚠ Not synced</span>
+			{/if}
+		</div>
 
-<header class="brand">
-	<span class="logo">Side&nbsp;A</span>
-	{#if session.available}
-		<div class="account">
-			{#if session.user}
-				<span class="who" title={session.user.email}>Synced · {session.user.email}</span>
-				<button class="action" onclick={() => session.signOut()}>Sign out</button>
-			{:else}
-				<form class="auth" onsubmit={submitAuth}>
-					<input
-						type="email"
-						name="email"
-						autocomplete="email"
-						placeholder="you@example.com"
-						bind:value={authEmail}
-						aria-label="Email"
-						required
-					/>
-					<input
-						type="password"
-						name="password"
-						autocomplete={authMode === 'signin' ? 'current-password' : 'new-password'}
-						placeholder="Password"
-						bind:value={authPassword}
-						aria-label="Password"
-						required
-					/>
-					<button class="action" type="submit" disabled={session.busy}>
-						{authMode === 'signin' ? 'Sign in' : 'Create account'}
-					</button>
-					<button
-						class="link"
-						type="button"
-						onclick={() => (authMode = authMode === 'signin' ? 'register' : 'signin')}
-					>
-						{authMode === 'signin' ? 'Create account' : 'Have an account? Sign in'}
-					</button>
-				</form>
+		{#if shelf.size > 0}
+			<div class="shelf__controls">
+				<label class="sort">
+					<span class="mono">Sort</span>
+					<select class="field" bind:value={shelf.sortOrder} aria-label="Sort shelf">
+						{#each SORT_ORDERS as opt (opt.value)}
+							<option value={opt.value}>{opt.label}</option>
+						{/each}
+					</select>
+				</label>
+				<button class="btn btn--accent" onclick={rollDice}>🎲 Roll the dice</button>
+			</div>
+		{/if}
+	</header>
+
+	{#if shelf.loading && !shelf.ready}
+		<p class="note" role="status">Pulling your records off the shelf…</p>
+	{:else if shelf.size === 0}
+		<div class="empty">
+			<div class="empty__art" aria-hidden="true">
+				<span></span><span></span><span></span>
+			</div>
+			<h2>Your shelf is empty</h2>
+			<p class="note">Find an album and add it to start your collection.</p>
+			<a class="btn btn--accent" href="/search">Search for albums</a>
+			{#if session.available && !session.user}
+				<p class="note note--hint">Sign in from Settings to sync your shelf across devices.</p>
 			{/if}
-			{#if session.error}
-				<p class="note error auth-error" role="alert">{session.error}</p>
-			{/if}
+		</div>
+	{:else}
+		<div class="crate">
+			{#each shelfView as album (album.id)}
+				{@const isOpen = selectedId === album.id}
+				<article class="record" id="shelf-{album.id}" class:record--open={isOpen}>
+					<Cover {album} picked={shelf.pickedId === album.id} />
+
+					<div class="record__meta">
+						<h3 class="record__title" title={album.title}>{album.title}</h3>
+						<p class="record__artist" title={album.artist}>{album.artist}</p>
+						<p class="mono record__year">{album.year}</p>
+					</div>
+
+					<div class="record__actions">
+						<button
+							class="btn btn--accent"
+							aria-expanded={isOpen}
+							onclick={() => selectForOpen(album)}
+						>
+							{isOpen ? 'Close' : '▶ Open in…'}
+						</button>
+						<button
+							class="btn btn--ghost"
+							onclick={() => shelf.remove(album.id)}
+							aria-label="Remove {album.title} from shelf"
+						>
+							Remove
+						</button>
+					</div>
+
+					{#if isOpen}
+						<div class="open" aria-label="Open {album.title} in a streaming app">
+							{#each displayLinks as link, i (link.platform)}
+								<a
+									class="open__link"
+									class:open__link--primary={i === 0}
+									href={link.url}
+									target="_blank"
+									rel="noopener noreferrer"
+								>
+									{PLATFORM_LABELS[link.platform] ?? link.platform}
+									{#if link.kind === 'exact'}<span
+											class="open__exact"
+											title="Exact album link">✓</span
+										>{/if}
+								</a>
+							{/each}
+						</div>
+					{/if}
+				</article>
+			{/each}
 		</div>
 	{/if}
-</header>
-
-<main>
-	<div class="search">
-		<input
-			type="search"
-			placeholder="Search albums..."
-			bind:value={query}
-			oninput={onInput}
-			aria-label="Search albums"
-		/>
-	</div>
-
-	<section class="panel" aria-label="Album search results">
-		<h2 class="panel-title">Search</h2>
-		{#if status === 'loading'}
-			<p class="note" role="status">Searching…</p>
-		{:else if status === 'error'}
-			<p class="note error" role="alert">Something went wrong. {errorMessage}</p>
-		{:else if status === 'idle'}
-			<p class="note">Search for an album to add it to your shelf.</p>
-		{:else if results.length === 0}
-			<p class="note">No albums found for "{query}".</p>
-		{:else}
-			<div class="results">
-				{#each results as ref (ref.id)}
-					{@const album = albumRefToAlbum(ref)}
-					{@const onShelf = shelf.has(ref.id)}
-					<article class="album">
-						<img src={album.cover} alt="{album.title} cover" loading="lazy" />
-						<h3>{album.title}</h3>
-						<p class="artist">{album.artist}</p>
-						<p class="year">{album.year}</p>
-						{#if onShelf}
-							<span class="badge" aria-label="Already on your shelf">On shelf ✓</span>
-						{:else}
-							<button class="action" onclick={() => shelf.add(ref)}>Add to shelf</button>
-						{/if}
-					</article>
-				{/each}
-			</div>
-		{/if}
-	</section>
-
-	<section class="panel" aria-label="Your shelf">
-		<div class="shelf-head">
-			<h2 class="panel-title">Your shelf <span class="count">({shelf.size})</span></h2>
-			{#if session.user && shelf.syncError}
-				<p class="note error sync-error" role="alert" title={shelf.syncError}>⚠ Not synced</p>
-			{/if}
-			{#if shelf.size > 0}
-				<div class="controls">
-					<label class="sort">
-						Sort
-						<select bind:value={shelf.sortOrder} aria-label="Sort shelf">
-							{#each SORT_ORDERS as opt (opt.value)}
-								<option value={opt.value}>{opt.label}</option>
-							{/each}
-						</select>
-					</label>
-					<button class="action dice" onclick={rollDice}>🎲 Roll the dice</button>
-				</div>
-			{/if}
-		</div>
-
-		{#if shelf.loading && !shelf.ready}
-			<p class="note" role="status">Loading your shelf…</p>
-		{:else if shelf.size === 0}
-			<p class="note">
-				Your shelf is empty. Add albums from search to start your collection.
-				{#if session.available && !session.user}
-					<br />Sign in to sync it across your devices.
-				{/if}
-			</p>
-		{:else}
-			<div class="results">
-				{#each shelfView as album (album.id)}
-					<article
-						class="album"
-						id="shelf-{album.id}"
-						class:picked={shelf.pickedId === album.id}
-					>
-						<img src={album.cover} alt="{album.title} cover" loading="lazy" />
-						<h3>{album.title}</h3>
-						<p class="artist">{album.artist}</p>
-						<p class="year">{album.year}</p>
-						<div class="row">
-							<button
-								class="action"
-								aria-expanded={selectedId === album.id}
-								onclick={() => selectForOpen(album)}
-							>
-								{selectedId === album.id ? 'Close' : '▶ Open in…'}
-							</button>
-							<button class="action remove" onclick={() => shelf.remove(album.id)}>Remove</button>
-						</div>
-						{#if selectedId === album.id}
-							<div class="open-links" aria-label="Open {album.title} in a streaming app">
-								{#each openLinks as link (link.platform)}
-									<a
-										class="open-link"
-										href={link.url}
-										target="_blank"
-										rel="noopener noreferrer"
-									>
-										{PLATFORM_LABELS[link.platform] ?? link.platform}
-										{#if link.kind === 'exact'}<span class="exact" title="Exact album link">✓</span>{/if}
-									</a>
-								{/each}
-							</div>
-						{/if}
-					</article>
-				{/each}
-			</div>
-		{/if}
-	</section>
-</main>
+</section>
 
 <style>
-	.brand {
+	.shelf {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-6);
+	}
+
+	.shelf__head {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: center;
+		align-items: flex-end;
 		justify-content: space-between;
-		gap: 0.75rem;
-		padding: 2rem 1.5rem 1rem;
-		max-width: 64rem;
-		margin: 0 auto;
-		box-sizing: border-box;
+		gap: var(--space-4);
 	}
 
-	.logo {
-		font-size: 1.75rem;
-		font-weight: 700;
-		letter-spacing: 0.02em;
-	}
-
-	.account {
+	.shelf__title {
 		display: flex;
+		align-items: baseline;
 		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.5rem;
+		gap: var(--space-3);
 	}
 
-	.who {
+	.shelf__title h1 {
+		font-size: clamp(1.8rem, 4vw, 2.6rem);
+	}
+
+	.shelf__count {
 		font-size: 0.8rem;
-		color: #86efac;
-		max-width: 16rem;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 
-	.auth {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.4rem;
-	}
-
-	.auth input {
-		padding: 0.4rem 0.6rem;
+	.sync-flag {
 		font-size: 0.8rem;
-		border-radius: 0.5rem;
-		border: 1px solid #333;
-		background: #18181b;
-		color: inherit;
-		min-width: 9rem;
 	}
 
-	.link {
-		background: none;
-		border: none;
-		color: #a1a1aa;
-		font-size: 0.75rem;
-		text-decoration: underline;
-		cursor: pointer;
-		padding: 0.25rem;
-	}
-
-	.auth-error {
-		flex-basis: 100%;
-		margin: 0;
-		font-size: 0.75rem;
-		text-align: right;
-	}
-
-	main {
-		flex: 1;
-		width: 100%;
-		max-width: 64rem;
-		margin: 0 auto;
-		padding: 0 1.5rem 3rem;
-		box-sizing: border-box;
-	}
-
-	.search {
-		display: flex;
-		justify-content: center;
-		margin-bottom: 2.5rem;
-	}
-
-	.search input {
-		width: 100%;
-		max-width: 32rem;
-		padding: 0.75rem 1rem;
-		font-size: 1rem;
-		border-radius: 999px;
-		border: 1px solid #333;
-		background: #18181b;
-		color: inherit;
-	}
-
-	.search input:focus {
-		outline: 2px solid #6366f1;
-		outline-offset: 2px;
-	}
-
-	.panel {
-		margin-bottom: 3rem;
-	}
-
-	.panel-title {
-		font-size: 1.1rem;
-		font-weight: 600;
-		margin: 0 0 1rem;
-	}
-
-	.count {
-		color: #71717a;
-		font-weight: 400;
-	}
-
-	.shelf-head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem;
-		margin-bottom: 1rem;
-	}
-
-	.shelf-head .panel-title {
-		margin: 0;
-	}
-
-	.controls {
+	.shelf__controls {
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
+		gap: var(--space-3);
 	}
 
 	.sort {
 		display: inline-flex;
 		align-items: center;
-		gap: 0.4rem;
-		font-size: 0.85rem;
-		color: #a1a1aa;
+		gap: var(--space-2);
 	}
 
-	.sort select {
-		padding: 0.4rem 0.6rem;
-		border-radius: 0.5rem;
-		border: 1px solid #333;
-		background: #18181b;
-		color: inherit;
-		font-size: 0.85rem;
-	}
-
-	.results {
+	/* The crate: covers are the dominant element, generously sized. */
+	.crate {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
-		gap: 1.5rem;
+		grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+		gap: var(--space-6) var(--space-5);
 	}
 
-	.album {
+	.record {
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
-		border-radius: 0.6rem;
-		transition: box-shadow 0.2s ease;
+		gap: var(--space-2);
 	}
 
-	.album.picked {
-		outline: 2px solid #6366f1;
-		outline-offset: 6px;
+	.record__meta {
+		margin-top: var(--space-2);
+		min-height: 3.4rem;
 	}
 
-	.album img {
-		width: 100%;
-		aspect-ratio: 1 / 1;
-		object-fit: cover;
-		border-radius: 0.5rem;
-		background: #18181b;
-	}
-
-	.album h3 {
-		font-size: 0.95rem;
+	.record__title {
+		font-size: 1rem;
 		font-weight: 600;
-		margin: 0.25rem 0 0;
+		line-height: 1.25;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
 	}
 
-	.artist {
-		font-size: 0.85rem;
-		color: #a1a1aa;
-		margin: 0;
+	.record__artist {
+		margin: 0.1rem 0 0;
+		font-size: 0.88rem;
+		color: var(--ink-soft);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
-	.year {
-		font-size: 0.75rem;
-		color: #71717a;
-		margin: 0 0 0.25rem;
+	.record__year {
+		margin: 0.15rem 0 0;
 	}
 
-	.action {
-		align-self: flex-start;
-		padding: 0.35rem 0.7rem;
-		font-size: 0.8rem;
-		border-radius: 999px;
-		border: 1px solid #333;
-		background: #18181b;
-		color: inherit;
-		cursor: pointer;
-	}
-
-	.action:hover {
-		border-color: #6366f1;
-	}
-
-	.action.dice {
-		align-self: auto;
-	}
-
-	.action.remove {
-		color: #a1a1aa;
-	}
-
-	.row {
+	.record__actions {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.5rem;
-		margin-top: 0.25rem;
+		gap: var(--space-2);
 	}
 
-	.open-links {
+	.open {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.4rem;
-		margin-top: 0.5rem;
+		gap: var(--space-2);
+		margin-top: var(--space-1);
+		padding: var(--space-3);
+		background: var(--panel);
+		border: 1px solid var(--line);
+		border-radius: var(--r);
 	}
 
-	.open-link {
+	.open__link {
 		display: inline-flex;
 		align-items: center;
-		gap: 0.3rem;
-		padding: 0.3rem 0.6rem;
-		font-size: 0.75rem;
-		border-radius: 999px;
-		border: 1px solid #333;
-		background: #18181b;
-		color: inherit;
+		gap: var(--space-2);
+		padding: 0.4rem 0.75rem;
+		font-size: 0.8rem;
+		font-weight: 550;
+		border-radius: var(--r-pill);
+		border: 1px solid var(--line-strong);
+		background: var(--surface);
 		text-decoration: none;
+		color: var(--ink);
+		transition:
+			border-color 0.15s ease,
+			background 0.15s ease;
 	}
 
-	.open-link:hover {
-		border-color: #6366f1;
+	.open__link:hover {
+		border-color: var(--accent);
+		background: var(--surface-hover);
 	}
 
-	.open-link .exact {
-		color: #86efac;
+	.open__link--primary {
+		background: var(--accent);
+		color: var(--accent-ink);
+		border-color: transparent;
+		font-weight: 650;
 	}
 
-	.badge {
-		align-self: flex-start;
-		padding: 0.35rem 0.7rem;
-		font-size: 0.8rem;
-		color: #86efac;
+	.open__link--primary:hover {
+		background: var(--accent-strong);
 	}
 
-	.note {
-		color: #71717a;
+	.open__exact {
+		color: var(--good);
 	}
 
-	.note.error {
-		color: #fca5a5;
+	.open__link--primary .open__exact {
+		color: var(--accent-ink);
 	}
 
-	.sync-error {
-		margin: 0;
-		font-size: 0.8rem;
+	/* Empty state — a stylised trio of leaning sleeves. */
+	.empty {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--space-3);
+		text-align: center;
+		padding: var(--space-8) var(--space-4);
+	}
+
+	.empty h2 {
+		font-size: 1.5rem;
+	}
+
+	.empty .btn {
+		margin-top: var(--space-2);
+	}
+
+	.note--hint {
+		font-size: 0.85rem;
+	}
+
+	.empty__art {
+		display: flex;
+		align-items: flex-end;
+		gap: 0.5rem;
+		margin-bottom: var(--space-2);
+	}
+
+	.empty__art span {
+		width: 3.2rem;
+		height: 3.2rem;
+		border-radius: var(--r-sm);
+		background: var(--surface);
+		box-shadow: var(--shadow-sm);
+	}
+
+	.empty__art span:nth-child(1) {
+		transform: rotate(-6deg) translateY(4px);
+	}
+
+	.empty__art span:nth-child(3) {
+		transform: rotate(6deg) translateY(4px);
 	}
 </style>
