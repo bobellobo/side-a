@@ -13,7 +13,13 @@
  * to drive a first-load spinner. `useStorage()` swaps the backend at runtime —
  * that is how an anonymous local shelf upgrades to the signed-in
  * `PocketBaseShelfStorage`, carrying the local items across so nothing is lost.
+ *
+ * The public API still takes/returns plain `ShelfStorage`/`Promise`s — Effect
+ * only appears internally, where each `load()`/`save()` runs as an
+ * `Effect.Effect` through a `ShelfStorageService` `Layer` (`./service.ts`)
+ * built from the injected storage. That Layer is what swaps on `useStorage()`.
  */
+import { Effect, type Layer } from 'effect';
 import type { AlbumRef } from '../catalog/provider';
 import {
 	addToShelf,
@@ -25,7 +31,13 @@ import {
 	type SortOrder
 } from './shelf';
 import { mergeShelves } from './sync';
-import { createShelfStorage, type ShelfStorage } from './storage';
+import {
+	createShelfStorage,
+	type ShelfAuthError,
+	type ShelfStorage,
+	type ShelfStorageError
+} from './storage';
+import { ShelfStorageService, layerFromStorage } from './service';
 
 /** True if two shelves hold the same items, comparing only id + addedAt. */
 function shelvesEqual(a: readonly ShelfItem[], b: readonly ShelfItem[]): boolean {
@@ -35,7 +47,7 @@ function shelvesEqual(a: readonly ShelfItem[], b: readonly ShelfItem[]): boolean
 }
 
 export class ShelfStore {
-	#storage: ShelfStorage;
+	#layer: Layer.Layer<ShelfStorageService>;
 	/** Monotonic token identifying the current backend "generation", guarding stale async results. */
 	#storageSeq = 0;
 	#items = $state<ShelfItem[]>([]);
@@ -50,7 +62,14 @@ export class ShelfStore {
 	syncError = $state<string | null>(null);
 
 	constructor(storage: ShelfStorage = createShelfStorage()) {
-		this.#storage = storage;
+		this.#layer = layerFromStorage(storage);
+	}
+
+	/** Run a `ShelfStorageService` effect against the current backend Layer. */
+	#run<A>(
+		effect: Effect.Effect<A, ShelfStorageError | ShelfAuthError, ShelfStorageService>
+	): Promise<A> {
+		return Effect.runPromise(Effect.provide(effect, this.#layer));
 	}
 
 	/** Raw shelf items in insertion order. */
@@ -76,7 +95,7 @@ export class ShelfStore {
 		const seq = ++this.#storageSeq;
 		this.loading = true;
 		try {
-			const items = await this.#storage.load();
+			const items = await this.#run(Effect.andThen(ShelfStorageService, (s) => s.load()));
 			if (seq !== this.#storageSeq) return; // superseded by a newer hydrate()/useStorage()
 			this.#items = items;
 			this.syncError = null;
@@ -102,16 +121,16 @@ export class ShelfStore {
 		const seq = ++this.#storageSeq;
 		const carried = this.#items;
 		this.loading = true;
-		this.#storage = storage;
+		this.#layer = layerFromStorage(storage);
 		try {
-			const loaded = await storage.load();
+			const loaded = await this.#run(Effect.andThen(ShelfStorageService, (s) => s.load()));
 			if (seq !== this.#storageSeq) return; // superseded by a newer useStorage()/hydrate()
 			if (opts.carryOver && carried.length > 0) {
 				const merged = mergeShelves(carried, loaded);
 				this.#items = merged;
 				if (!shelvesEqual(merged, loaded)) {
 					try {
-						await storage.save(merged);
+						await this.#run(Effect.andThen(ShelfStorageService, (s) => s.save(merged)));
 						if (seq === this.#storageSeq) this.syncError = null;
 					} catch {
 						if (seq === this.#storageSeq) {
@@ -140,8 +159,7 @@ export class ShelfStore {
 		// Persistence is best-effort and async; the in-memory update is what the
 		// UI reacts to, so we don't block interactions on the network round-trip.
 		// A rejected save surfaces as `syncError` for the UI; retry is deferred to a follow-up.
-		this.#storage
-			.save(next)
+		this.#run(Effect.andThen(ShelfStorageService, (s) => s.save(next)))
 			.then(() => {
 				if (seq === this.#storageSeq) this.syncError = null;
 			})

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { Cause, Effect, Exit, Option } from 'effect';
 	import { getAppContext } from '$lib/appContext';
 	import { albumRefToAlbum } from '$lib/albums';
 	import type { AlbumRef } from '$lib/catalog/provider';
@@ -27,14 +28,15 @@
 			return;
 		}
 		status = 'loading';
-		try {
-			const found = await provider.searchAlbums(trimmed);
-			if (seq !== searchSeq) return; // a newer search superseded this one
-			results = found;
+		const exit = await Effect.runPromiseExit(provider.searchAlbums(trimmed));
+		if (seq !== searchSeq) return; // a newer search superseded this one
+		if (Exit.isSuccess(exit)) {
+			results = exit.value;
 			status = 'loaded';
-		} catch (err) {
-			if (seq !== searchSeq) return;
-			errorMessage = err instanceof Error ? err.message : 'Search failed';
+		} else {
+			errorMessage = Option.getOrElse(Cause.failureOption(exit.cause), () => ({
+				message: 'Search failed'
+			})).message;
 			status = 'error';
 		}
 	}

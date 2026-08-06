@@ -1,4 +1,5 @@
 import { json, error } from '@sveltejs/kit';
+import { Cause, Exit, Option } from 'effect';
 import { getAlbum } from '$lib/server/catalog';
 import type { RequestHandler } from './$types';
 
@@ -6,9 +7,8 @@ import type { RequestHandler } from './$types';
 export const GET: RequestHandler = async ({ url }) => {
 	const id = url.searchParams.get('id')?.trim() ?? '';
 	if (!id) throw error(400, 'Missing required "id" query parameter');
-	try {
-		return json(await getAlbum(id));
-	} catch (e) {
-		throw error(502, `Album lookup failed: ${(e as Error).message}`);
-	}
+	const exit = await getAlbum(id);
+	if (Exit.isSuccess(exit)) return json(exit.value);
+	const failure = Option.getOrNull(Cause.failureOption(exit.cause));
+	throw error(502, `Album lookup failed: ${failure?.message ?? 'unknown error'}`);
 };

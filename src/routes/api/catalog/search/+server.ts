@@ -1,4 +1,5 @@
 import { json, error } from '@sveltejs/kit';
+import { Cause, Exit, Option } from 'effect';
 import { searchAlbums } from '$lib/server/catalog';
 import type { RequestHandler } from './$types';
 
@@ -6,9 +7,8 @@ import type { RequestHandler } from './$types';
 export const GET: RequestHandler = async ({ url }) => {
 	const q = url.searchParams.get('q')?.trim() ?? '';
 	if (!q) return json([]);
-	try {
-		return json(await searchAlbums(q));
-	} catch (e) {
-		throw error(502, `Album catalog lookup failed: ${(e as Error).message}`);
-	}
+	const exit = await searchAlbums(q);
+	if (Exit.isSuccess(exit)) return json(exit.value);
+	const failure = Option.getOrNull(Cause.failureOption(exit.cause));
+	throw error(502, `Album catalog lookup failed: ${failure?.message ?? 'unknown error'}`);
 };

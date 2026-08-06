@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { Effect } from 'effect';
 import type { AlbumRef } from '../catalog/provider';
 import type { ShelfItem } from './shelf';
 import {
@@ -8,6 +9,8 @@ import {
 	type ShelfPbClient,
 	type ShelfRecord
 } from './pocketbase';
+
+const run = Effect.runPromise;
 
 const item = (id: string): ShelfItem => ({
 	ref: { id, artist: 'A', title: 'B', year: 2000 } as AlbumRef,
@@ -61,35 +64,35 @@ function fakeClient(userId: string | null) {
 }
 
 describe('PocketBaseShelfStorage', () => {
-	it('throws when there is no authenticated user', async () => {
+	it('fails when there is no authenticated user', async () => {
 		const { pb } = fakeClient(null);
 		const storage = new PocketBaseShelfStorage(pb);
-		await expect(storage.load()).rejects.toThrow(/no authenticated user/);
+		await expect(run(storage.load())).rejects.toThrow(/no authenticated user/);
 	});
 
 	it('load returns [] when the user has no shelf row yet (404)', async () => {
 		const { pb } = fakeClient('user_1');
 		const storage = new PocketBaseShelfStorage(pb);
-		expect(await storage.load()).toEqual([]);
+		expect(await run(storage.load())).toEqual([]);
 	});
 
 	it('load returns and sanitizes the stored items', async () => {
 		const { pb, rows } = fakeClient('user_1');
 		rows.push({ id: 'row_1', items: [item('mbid:1'), { junk: true }] });
 		const storage = new PocketBaseShelfStorage(pb);
-		expect((await storage.load()).map((i) => i.ref.id)).toEqual(['mbid:1']);
+		expect((await run(storage.load())).map((i) => i.ref.id)).toEqual(['mbid:1']);
 	});
 
 	it('save creates the row on first write, then updates it', async () => {
 		const { pb, rows, calls } = fakeClient('user_1');
 		const storage = new PocketBaseShelfStorage(pb);
 
-		await storage.save([item('mbid:1')]);
+		await run(storage.save([item('mbid:1')]));
 		expect(calls.create).toBe(1);
 		expect(rows).toHaveLength(1);
 		expect((rows[0].items as ShelfItem[]).map((i) => i.ref.id)).toEqual(['mbid:1']);
 
-		await storage.save([item('mbid:1'), item('mbid:2')]);
+		await run(storage.save([item('mbid:1'), item('mbid:2')]));
 		expect(calls.create).toBe(1); // no second row created
 		expect(calls.update).toBe(1);
 		expect((rows[0].items as ShelfItem[]).map((i) => i.ref.id)).toEqual(['mbid:1', 'mbid:2']);
@@ -100,7 +103,7 @@ describe('PocketBaseShelfStorage', () => {
 		rows.push({ id: 'row_1', items: [item('mbid:1')] });
 		const storage = new PocketBaseShelfStorage(pb);
 
-		await storage.save([item('mbid:9')]);
+		await run(storage.save([item('mbid:9')]));
 		expect(calls.create).toBe(0);
 		expect(calls.update).toBe(1);
 		expect(rows).toHaveLength(1);
@@ -110,8 +113,8 @@ describe('PocketBaseShelfStorage', () => {
 	it('round-trips through load then save', async () => {
 		const { pb } = fakeClient('user_1');
 		const storage = new PocketBaseShelfStorage(pb);
-		expect(await storage.load()).toEqual([]);
-		await storage.save([item('mbid:1')]);
-		expect((await storage.load()).map((i) => i.ref.id)).toEqual(['mbid:1']);
+		expect(await run(storage.load())).toEqual([]);
+		await run(storage.save([item('mbid:1')]));
+		expect((await run(storage.load())).map((i) => i.ref.id)).toEqual(['mbid:1']);
 	});
 });

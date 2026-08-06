@@ -7,6 +7,8 @@
  * the concrete catalog behind the endpoint can be swapped with no client
  * changes.
  */
+import { Effect } from 'effect';
+import { CatalogError } from './provider';
 import type { AlbumProvider, AlbumRef } from './provider';
 
 export type HttpAlbumProviderOptions = {
@@ -24,16 +26,28 @@ export class HttpAlbumProvider implements AlbumProvider {
 		this.#base = opts.basePath ?? '/api/catalog';
 	}
 
-	async searchAlbums(query: string): Promise<AlbumRef[]> {
-		if (!query.trim()) return [];
-		const res = await this.#fetch(`${this.#base}/search?q=${encodeURIComponent(query)}`);
-		if (!res.ok) throw new Error(`Catalog search failed: ${res.status}`);
-		return (await res.json()) as AlbumRef[];
+	#get<T>(path: string, failureMessage: string): Effect.Effect<T, CatalogError> {
+		return Effect.gen(this, function* () {
+			const res = yield* Effect.tryPromise({
+				try: () => this.#fetch(`${this.#base}${path}`),
+				catch: (cause) => new CatalogError({ message: failureMessage, cause })
+			});
+			if (!res.ok) {
+				return yield* new CatalogError({ message: `${failureMessage}: ${res.status}` });
+			}
+			return yield* Effect.tryPromise({
+				try: () => res.json() as Promise<T>,
+				catch: (cause) => new CatalogError({ message: `${failureMessage}: bad response`, cause })
+			});
+		});
 	}
 
-	async getAlbum(id: string): Promise<AlbumRef> {
-		const res = await this.#fetch(`${this.#base}/album?id=${encodeURIComponent(id)}`);
-		if (!res.ok) throw new Error(`Catalog lookup failed: ${res.status}`);
-		return (await res.json()) as AlbumRef;
+	searchAlbums(query: string): Effect.Effect<AlbumRef[], CatalogError> {
+		if (!query.trim()) return Effect.succeed([]);
+		return this.#get<AlbumRef[]>(`/search?q=${encodeURIComponent(query)}`, 'Catalog search failed');
+	}
+
+	getAlbum(id: string): Effect.Effect<AlbumRef, CatalogError> {
+		return this.#get<AlbumRef>(`/album?id=${encodeURIComponent(id)}`, 'Catalog lookup failed');
 	}
 }

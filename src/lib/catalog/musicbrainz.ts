@@ -18,9 +18,13 @@
  * fixtures without live calls. In production it runs server-side (behind
  * a SvelteKit endpoint that adds the ~1 req/s throttle + cache and a
  * descriptive User-Agent, which MusicBrainz requires).
+ *
+ * Every network call is built with `Effect.tryPromise`/`Effect.gen`, so
+ * failures surface as the typed `CatalogError` rather than a thrown value.
  */
+import { Effect, Option } from 'effect';
 import type { AlbumProvider, AlbumRef } from './provider';
-import { parseProviderId } from './provider';
+import { CatalogError, parseProviderId } from './provider';
 
 export const MB_PROVIDER = 'mbid';
 
@@ -132,58 +136,79 @@ export class MusicBrainzProvider implements AlbumProvider {
 		this.#limit = opts.searchLimit ?? 8;
 	}
 
-	async #mbGet<T>(path: string): Promise<T> {
-		const res = await this.#fetch(`${this.#mbBase}${path}`, {
-			headers: { 'User-Agent': this.#userAgent, Accept: 'application/json' }
+	#mbGet<T>(path: string): Effect.Effect<T, CatalogError> {
+		return Effect.gen(this, function* () {
+			const res = yield* Effect.tryPromise({
+				try: () =>
+					this.#fetch(`${this.#mbBase}${path}`, {
+						headers: { 'User-Agent': this.#userAgent, Accept: 'application/json' }
+					}),
+				catch: (cause) => new CatalogError({ message: 'MusicBrainz request failed', cause })
+			});
+			if (!res.ok) {
+				return yield* new CatalogError({
+					message: `MusicBrainz request failed: ${res.status} ${res.statusText}`
+				});
+			}
+			return yield* Effect.tryPromise({
+				try: () => res.json() as Promise<T>,
+				catch: (cause) => new CatalogError({ message: 'MusicBrainz response was not JSON', cause })
+			});
 		});
-		if (!res.ok) {
-			throw new Error(`MusicBrainz request failed: ${res.status} ${res.statusText}`);
-		}
-		return (await res.json()) as T;
 	}
 
 	/**
 	 * Resolve Cover Art Archive front artwork for a release-group MBID.
-	 * Returns `undefined` when there is no artwork (404) or any error —
+	 * Resolves to `Option.none` when there is no artwork (404) or any error —
 	 * cover art is always optional.
 	 */
-	async #coverFor(mbid: string): Promise<string | undefined> {
+	#coverFor(mbid: string): Effect.Effect<Option.Option<string>> {
 		const url = `${this.#caaBase}/release-group/${mbid}/front-500`;
-		try {
-			const res = await this.#fetch(url, { method: 'HEAD', redirect: 'follow' });
-			if (res.ok) return res.url || url;
-			return undefined;
-		} catch {
-			return undefined;
-		}
+		return Effect.tryPromise({
+			try: () => this.#fetch(url, { method: 'HEAD', redirect: 'follow' }),
+			catch: () => undefined
+		}).pipe(
+			Effect.map((res) => (res.ok ? Option.some(res.url || url) : Option.none())),
+			Effect.catchAll(() => Effect.succeed(Option.none()))
+		);
 	}
 
-	async searchAlbums(query: string): Promise<AlbumRef[]> {
-		if (!query.trim()) return [];
+	searchAlbums(query: string): Effect.Effect<AlbumRef[], CatalogError> {
+		if (!query.trim()) return Effect.succeed([]);
 		const q = encodeURIComponent(buildSearchQuery(query));
-		const data = await this.#mbGet<MbSearchResponse>(
-			`/release-group?query=${q}&fmt=json&limit=25`
-		);
-		const ranked = rankReleaseGroups(data['release-groups'] ?? []).slice(0, this.#limit);
-		return Promise.all(
-			ranked.map(async (rg) => {
-				const ref = toAlbumRef(rg);
-				const cover = await this.#coverFor(rg.id);
-				return cover ? { ...ref, cover } : ref;
-			})
-		);
+		return Effect.gen(this, function* () {
+			const data = yield* this.#mbGet<MbSearchResponse>(
+				`/release-group?query=${q}&fmt=json&limit=25`
+			);
+			const ranked = rankReleaseGroups(data['release-groups'] ?? []).slice(0, this.#limit);
+			return yield* Effect.all(
+				ranked.map((rg) =>
+					this.#coverFor(rg.id).pipe(
+						Effect.map((cover) => {
+							const ref = toAlbumRef(rg);
+							return Option.isSome(cover) ? { ...ref, cover: cover.value } : ref;
+						})
+					)
+				),
+				{ concurrency: 'unbounded' }
+			);
+		});
 	}
 
-	async getAlbum(id: string): Promise<AlbumRef> {
-		const { provider, localId } = parseProviderId(id);
-		if (provider !== MB_PROVIDER) {
-			throw new Error(`MusicBrainzProvider cannot resolve id from provider "${provider}"`);
-		}
-		const rg = await this.#mbGet<MbReleaseGroup>(
-			`/release-group/${localId}?fmt=json&inc=artist-credits`
-		);
-		const ref = toAlbumRef(rg);
-		const cover = await this.#coverFor(localId);
-		return cover ? { ...ref, cover } : ref;
+	getAlbum(id: string): Effect.Effect<AlbumRef, CatalogError> {
+		return Effect.gen(this, function* () {
+			const { provider, localId } = yield* parseProviderId(id);
+			if (provider !== MB_PROVIDER) {
+				return yield* new CatalogError({
+					message: `MusicBrainzProvider cannot resolve id from provider "${provider}"`
+				});
+			}
+			const rg = yield* this.#mbGet<MbReleaseGroup>(
+				`/release-group/${localId}?fmt=json&inc=artist-credits`
+			);
+			const ref = toAlbumRef(rg);
+			const cover = yield* this.#coverFor(localId);
+			return Option.isSome(cover) ? { ...ref, cover: cover.value } : ref;
+		});
 	}
 }

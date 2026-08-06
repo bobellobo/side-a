@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { Effect } from 'effect';
 import {
 	MusicBrainzProvider,
 	buildSearchQuery,
@@ -155,7 +156,7 @@ describe('MusicBrainzProvider (stubbed fetch)', () => {
 		}) as unknown as typeof fetch;
 
 		const provider = new MusicBrainzProvider({ userAgent: 'test/1.0', fetch: fetchStub });
-		const results = await provider.searchAlbums('Abbey Road Beatles');
+		const results = await Effect.runPromise(provider.searchAlbums('Abbey Road Beatles'));
 		expect(results).toHaveLength(1);
 		expect(results[0]).toMatchObject({
 			id: 'mbid:9162580e-5df4-32de-80cc-f45a8d8a9b1d',
@@ -177,13 +178,15 @@ describe('MusicBrainzProvider (stubbed fetch)', () => {
 		}) as unknown as typeof fetch;
 
 		const provider = new MusicBrainzProvider({ userAgent: 'test/1.0', fetch: fetchStub });
-		const results = await provider.searchAlbums('Abbey Road');
+		const results = await Effect.runPromise(provider.searchAlbums('Abbey Road'));
 		expect(results[0].cover).toBeUndefined();
 	});
 
 	it('rejects ids from other providers in getAlbum', async () => {
 		const provider = new MusicBrainzProvider({ userAgent: 'test/1.0', fetch: vi.fn() as never });
-		await expect(provider.getAlbum('discogs:master:24047')).rejects.toThrow(/cannot resolve/);
+		await expect(Effect.runPromise(provider.getAlbum('discogs:master:24047'))).rejects.toThrow(
+			/cannot resolve/
+		);
 	});
 
 	it('requests artist-credits on the getAlbum lookup so artist is populated', async () => {
@@ -197,7 +200,9 @@ describe('MusicBrainzProvider (stubbed fetch)', () => {
 		}) as unknown as typeof fetch;
 
 		const provider = new MusicBrainzProvider({ userAgent: 'test/1.0', fetch: fetchStub });
-		const result = await provider.getAlbum('mbid:9162580e-5df4-32de-80cc-f45a8d8a9b1d');
+		const result = await Effect.runPromise(
+			provider.getAlbum('mbid:9162580e-5df4-32de-80cc-f45a8d8a9b1d')
+		);
 		expect(result.artist).toBe('The Beatles');
 	});
 });

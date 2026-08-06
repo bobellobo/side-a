@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { Effect } from 'effect';
 import {
 	LocalStoragePreferencesStorage,
 	MemoryPreferencesStorage,
@@ -7,6 +8,8 @@ import {
 	type PreferencesStorage
 } from './storage';
 import { DEFAULT_PREFERENCES } from './prefs';
+
+const run = Effect.runPromise;
 
 /** Minimal in-memory localStorage stand-in (no jsdom needed). */
 class FakeLocalStorage {
@@ -25,13 +28,13 @@ class FakeLocalStorage {
 describe('MemoryPreferencesStorage', () => {
 	it('round-trips preferences and isolates saved snapshots', async () => {
 		const storage: PreferencesStorage = new MemoryPreferencesStorage();
-		expect(await storage.load()).toEqual(DEFAULT_PREFERENCES);
-		await storage.save({ preferredPlatform: 'spotify' });
-		const loaded = await storage.load();
+		expect(await run(storage.load())).toEqual(DEFAULT_PREFERENCES);
+		await run(storage.save({ preferredPlatform: 'spotify' }));
+		const loaded = await run(storage.load());
 		expect(loaded).toEqual({ preferredPlatform: 'spotify' });
 		// mutating the returned object must not affect stored state
 		loaded.preferredPlatform = 'youtube';
-		expect(await storage.load()).toEqual({ preferredPlatform: 'spotify' });
+		expect(await run(storage.load())).toEqual({ preferredPlatform: 'spotify' });
 	});
 });
 
@@ -42,25 +45,25 @@ describe('LocalStoragePreferencesStorage', () => {
 
 	it('persists preferences across instances (simulating a reload)', async () => {
 		const a = new LocalStoragePreferencesStorage();
-		await a.save({ preferredPlatform: 'appleMusic' });
+		await run(a.save({ preferredPlatform: 'appleMusic' }));
 		const b = new LocalStoragePreferencesStorage();
-		expect(await b.load()).toEqual({ preferredPlatform: 'appleMusic' });
+		expect(await run(b.load())).toEqual({ preferredPlatform: 'appleMusic' });
 	});
 
 	it('returns defaults for empty, malformed, or invalid data', async () => {
 		const storage = new LocalStoragePreferencesStorage();
-		expect(await storage.load()).toEqual(DEFAULT_PREFERENCES);
+		expect(await run(storage.load())).toEqual(DEFAULT_PREFERENCES);
 		localStorage.setItem(PREFS_STORAGE_KEY, 'not json');
-		expect(await storage.load()).toEqual(DEFAULT_PREFERENCES);
+		expect(await run(storage.load())).toEqual(DEFAULT_PREFERENCES);
 		localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify({ preferredPlatform: 99 }));
-		expect(await storage.load()).toEqual(DEFAULT_PREFERENCES);
+		expect(await run(storage.load())).toEqual(DEFAULT_PREFERENCES);
 	});
 
 	it('degrades to defaults / no-op when localStorage is unavailable', async () => {
 		delete (globalThis as { localStorage?: unknown }).localStorage;
 		const storage = new LocalStoragePreferencesStorage();
-		expect(await storage.load()).toEqual(DEFAULT_PREFERENCES);
-		await expect(storage.save({ preferredPlatform: 'spotify' })).resolves.not.toThrow();
+		expect(await run(storage.load())).toEqual(DEFAULT_PREFERENCES);
+		await expect(run(storage.save({ preferredPlatform: 'spotify' }))).resolves.not.toThrow();
 	});
 });
 
@@ -68,6 +71,6 @@ describe('createPreferencesStorage', () => {
 	it('returns an in-memory backend under SSR (no window)', async () => {
 		const storage = createPreferencesStorage();
 		expect(storage).toBeInstanceOf(MemoryPreferencesStorage);
-		expect(await storage.load()).toEqual(DEFAULT_PREFERENCES);
+		expect(await run(storage.load())).toEqual(DEFAULT_PREFERENCES);
 	});
 });

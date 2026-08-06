@@ -8,17 +8,32 @@
  * `./pocketbase`) must not touch the store or the UI. Loose coupling is a hard
  * project rule.
  *
- * The methods are **async** (`Promise`-returning): local backends resolve
- * immediately, but a remote backend does network I/O, and the seam must not
- * leak which one is behind it. See `store.svelte.ts` for the async hydration.
+ * The methods are **Effect-returning**: local backends never fail, but a
+ * remote backend does network I/O and can genuinely fail, and the seam must
+ * not leak which one is behind it — every backend fails with the same typed
+ * `ShelfStorageError`/`ShelfAuthError`. See `store.svelte.ts` for the async
+ * hydration built on top.
  */
+import { Data, Effect } from 'effect';
 import type { ShelfItem } from './shelf';
+
+/** Every way loading/saving the shelf can fail (network, backend errors). */
+export class ShelfStorageError extends Data.TaggedError('ShelfStorageError')<{
+	readonly operation: 'load' | 'save';
+	readonly message: string;
+	readonly cause?: unknown;
+}> {}
+
+/** Raised by backends (e.g. PocketBase) that require a signed-in user. */
+export class ShelfAuthError extends Data.TaggedError('ShelfAuthError')<{
+	readonly message: string;
+}> {}
 
 export interface ShelfStorage {
 	/** Load the persisted shelf. Resolves to an empty array when nothing/invalid. */
-	load(): Promise<ShelfItem[]>;
+	load(): Effect.Effect<ShelfItem[], ShelfStorageError | ShelfAuthError>;
 	/** Persist the full shelf, replacing any previous state. */
-	save(items: readonly ShelfItem[]): Promise<void>;
+	save(items: readonly ShelfItem[]): Effect.Effect<void, ShelfStorageError | ShelfAuthError>;
 }
 
 /**
@@ -57,7 +72,7 @@ export const SHELF_STORAGE_KEY = 'side-a:shelf';
 /**
  * localStorage-backed `ShelfStorage`. Guards against SSR / disabled storage
  * (private mode, quotas) by degrading to an in-memory no-op rather than
- * throwing, so browsing/searching still works even if persistence fails.
+ * failing, so browsing/searching still works even if persistence fails.
  */
 export class LocalStorageShelfStorage implements ShelfStorage {
 	readonly #key: string;
@@ -75,24 +90,28 @@ export class LocalStorageShelfStorage implements ShelfStorage {
 		}
 	}
 
-	async load(): Promise<ShelfItem[]> {
-		const store = this.#storage();
-		if (!store) return [];
-		try {
-			return parseItems(store.getItem(this.#key));
-		} catch {
-			return [];
-		}
+	load(): Effect.Effect<ShelfItem[], ShelfStorageError> {
+		return Effect.sync(() => {
+			const store = this.#storage();
+			if (!store) return [];
+			try {
+				return parseItems(store.getItem(this.#key));
+			} catch {
+				return [];
+			}
+		});
 	}
 
-	async save(items: readonly ShelfItem[]): Promise<void> {
-		const store = this.#storage();
-		if (!store) return;
-		try {
-			store.setItem(this.#key, JSON.stringify(items));
-		} catch {
-			// Ignore quota / disabled-storage errors: persistence is best-effort.
-		}
+	save(items: readonly ShelfItem[]): Effect.Effect<void, ShelfStorageError> {
+		return Effect.sync(() => {
+			const store = this.#storage();
+			if (!store) return;
+			try {
+				store.setItem(this.#key, JSON.stringify(items));
+			} catch {
+				// Ignore quota / disabled-storage errors: persistence is best-effort.
+			}
+		});
 	}
 }
 
@@ -104,12 +123,14 @@ export class MemoryShelfStorage implements ShelfStorage {
 		this.#items = [...initial];
 	}
 
-	async load(): Promise<ShelfItem[]> {
-		return [...this.#items];
+	load(): Effect.Effect<ShelfItem[], ShelfStorageError> {
+		return Effect.sync(() => [...this.#items]);
 	}
 
-	async save(items: readonly ShelfItem[]): Promise<void> {
-		this.#items = [...items];
+	save(items: readonly ShelfItem[]): Effect.Effect<void, ShelfStorageError> {
+		return Effect.sync(() => {
+			this.#items = [...items];
+		});
 	}
 }
 

@@ -2,22 +2,30 @@
  * Persistence seam for user preferences.
  *
  * Preferences follow the exact shape of the shelf's storage seam
- * (`../shelf/storage.ts`): a small swappable async interface with a
+ * (`../shelf/storage.ts`): a small swappable Effect-native interface with a
  * localStorage-backed browser impl, an in-memory impl for SSR/tests, and a
  * shared structural guard (`sanitizePreferences`) reused on data from disk.
  *
  * Preferences are **local-only** today (syncing them to the backend is out of
  * scope), so there is no remote implementation — but keeping the same
- * `Promise`-returning seam means one can be added later without touching the
+ * `Effect`-returning seam means one can be added later without touching the
  * store or the UI, just like the shelf.
  */
+import { Data, Effect } from 'effect';
 import { DEFAULT_PREFERENCES, sanitizePreferences, type Preferences } from './prefs';
+
+/** Every way loading/saving preferences can fail. */
+export class PreferencesStorageError extends Data.TaggedError('PreferencesStorageError')<{
+	readonly operation: 'load' | 'save';
+	readonly message: string;
+	readonly cause?: unknown;
+}> {}
 
 export interface PreferencesStorage {
 	/** Load the persisted preferences. Resolves to defaults when nothing/invalid. */
-	load(): Promise<Preferences>;
+	load(): Effect.Effect<Preferences, PreferencesStorageError>;
 	/** Persist the full preferences object, replacing any previous state. */
-	save(prefs: Preferences): Promise<void>;
+	save(prefs: Preferences): Effect.Effect<void, PreferencesStorageError>;
 }
 
 /** Parse + validate a JSON string from string-keyed storage (localStorage). */
@@ -36,7 +44,7 @@ export const PREFS_STORAGE_KEY = 'side-a:prefs';
 /**
  * localStorage-backed `PreferencesStorage`. Guards against SSR / disabled
  * storage (private mode, quotas) by degrading to defaults / no-op rather than
- * throwing, so the app keeps working even if persistence fails.
+ * failing, so the app keeps working even if persistence fails.
  */
 export class LocalStoragePreferencesStorage implements PreferencesStorage {
 	readonly #key: string;
@@ -54,24 +62,28 @@ export class LocalStoragePreferencesStorage implements PreferencesStorage {
 		}
 	}
 
-	async load(): Promise<Preferences> {
-		const store = this.#storage();
-		if (!store) return { ...DEFAULT_PREFERENCES };
-		try {
-			return parsePreferences(store.getItem(this.#key));
-		} catch {
-			return { ...DEFAULT_PREFERENCES };
-		}
+	load(): Effect.Effect<Preferences, PreferencesStorageError> {
+		return Effect.sync(() => {
+			const store = this.#storage();
+			if (!store) return { ...DEFAULT_PREFERENCES };
+			try {
+				return parsePreferences(store.getItem(this.#key));
+			} catch {
+				return { ...DEFAULT_PREFERENCES };
+			}
+		});
 	}
 
-	async save(prefs: Preferences): Promise<void> {
-		const store = this.#storage();
-		if (!store) return;
-		try {
-			store.setItem(this.#key, JSON.stringify(prefs));
-		} catch {
-			// Ignore quota / disabled-storage errors: persistence is best-effort.
-		}
+	save(prefs: Preferences): Effect.Effect<void, PreferencesStorageError> {
+		return Effect.sync(() => {
+			const store = this.#storage();
+			if (!store) return;
+			try {
+				store.setItem(this.#key, JSON.stringify(prefs));
+			} catch {
+				// Ignore quota / disabled-storage errors: persistence is best-effort.
+			}
+		});
 	}
 }
 
@@ -83,12 +95,14 @@ export class MemoryPreferencesStorage implements PreferencesStorage {
 		this.#prefs = { ...initial };
 	}
 
-	async load(): Promise<Preferences> {
-		return { ...this.#prefs };
+	load(): Effect.Effect<Preferences, PreferencesStorageError> {
+		return Effect.sync(() => ({ ...this.#prefs }));
 	}
 
-	async save(prefs: Preferences): Promise<void> {
-		this.#prefs = { ...prefs };
+	save(prefs: Preferences): Effect.Effect<void, PreferencesStorageError> {
+		return Effect.sync(() => {
+			this.#prefs = { ...prefs };
+		});
 	}
 }
 
