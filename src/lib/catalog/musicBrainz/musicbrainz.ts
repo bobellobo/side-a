@@ -23,8 +23,8 @@
  * failures surface as the typed `CatalogError` rather than a thrown value.
  */
 import { Effect, Option } from 'effect';
-import type { AlbumProvider, AlbumRef } from './provider';
-import { CatalogError, parseProviderId } from './provider';
+import type { AlbumProvider, AlbumRef } from '../provider';
+import { CatalogError, parseProviderId } from '../provider';
 
 export const MB_PROVIDER = 'mbid';
 

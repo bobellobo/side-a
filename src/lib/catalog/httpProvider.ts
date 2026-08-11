@@ -7,9 +7,10 @@
  * the concrete catalog behind the endpoint can be swapped with no client
  * changes.
  */
-import { Effect } from 'effect';
-import { CatalogError } from './provider';
+import { Effect, pipe } from 'effect';
+import { andThen, tryPromise } from 'effect/Effect';
 import type { AlbumProvider, AlbumRef } from './provider';
+import { CatalogError } from './provider';
 
 export type HttpAlbumProviderOptions = {
 	fetch?: typeof fetch;
@@ -26,21 +27,19 @@ export class HttpAlbumProvider implements AlbumProvider {
 		this.#base = opts.basePath ?? '/api/catalog';
 	}
 
-	#get<T>(path: string, failureMessage: string): Effect.Effect<T, CatalogError> {
-		return Effect.gen(this, function* () {
-			const res = yield* Effect.tryPromise({
-				try: () => this.#fetch(`${this.#base}${path}`),
+
+  #get<T>(path: string, failureMessage: string): Effect.Effect<T, CatalogError> {
+    return pipe(
+      tryPromise({
+        try: () => this.#fetch(`${this.#base}${path}`),
 				catch: (cause) => new CatalogError({ message: failureMessage, cause })
-			});
-			if (!res.ok) {
-				return yield* new CatalogError({ message: `${failureMessage}: ${res.status}` });
-			}
-			return yield* Effect.tryPromise({
-				try: () => res.json() as Promise<T>,
+      }),
+      andThen( res => tryPromise({
+        try: () => res.json() as Promise<T>,
 				catch: (cause) => new CatalogError({ message: `${failureMessage}: bad response`, cause })
-			});
-		});
-	}
+      }))
+    )
+  }
 
 	searchAlbums(query: string): Effect.Effect<AlbumRef[], CatalogError> {
 		if (!query.trim()) return Effect.succeed([]);

@@ -54,6 +54,8 @@ export function orderByPreferred<T extends { platform: string }>(
 	items: readonly T[],
 	preferred: PreferredPlatform
 ): T[] {
+  console.log(items);
+  console.log(preferred);
 	if (!preferred) return [...items];
 	const leading = items.filter((item) => item.platform === preferred);
 	const rest = items.filter((item) => item.platform !== preferred);

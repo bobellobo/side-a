@@ -21,9 +21,13 @@
  * SDK itself is Promise-based, so every call into it is lifted with
  * `Effect.tryPromise` at this boundary — the rest of the class is `Effect.gen`.
  */
-import { Data, Effect } from 'effect';
+import { Effect, pipe } from 'effect';
 import type { ShelfItem } from './shelf';
 import { sanitizeItems, ShelfAuthError, ShelfStorageError, type ShelfStorage } from './storage';
+import { andThen, catchTag, map, tryPromise } from 'effect/Effect';
+import type { RowNotFoundError } from './pbClient';
+import { succeed } from 'effect/TDeferred';
+import { flatMap } from 'effect/Sink';
 
 /** The collection the app stores shelves in. Must match the server schema. */
 export const SHELVES_COLLECTION = 'shelves';
@@ -38,9 +42,9 @@ export interface ShelfRecord {
 /** The subset of a PocketBase `RecordService` this storage calls. */
 export interface ShelfCollection {
 	/** Fetch the first record matching `filter`; rejects (404) when none exist. */
-	getFirstListItem(filter: string): Promise<ShelfRecord>;
-	create(data: { user: string; items: ShelfItem[] }): Promise<ShelfRecord>;
-	update(id: string, data: { items: ShelfItem[] }): Promise<ShelfRecord>;
+	getFirstListItem(filter: string): Effect.Effect<ShelfRecord, ShelfStorageError | RowNotFoundError>;
+	create(data: { user: string; items: ShelfItem[] }): Effect.Effect<ShelfRecord, ShelfStorageError>;
+	update(id: string, data: { items: ShelfItem[] }): Effect.Effect<ShelfRecord, ShelfStorageError>;
 }
 
 /** The narrow slice of a PocketBase client this storage depends on. */
@@ -50,13 +54,13 @@ export interface ShelfPbClient {
 	collection(name: string): ShelfCollection;
 }
 
-/** True for a PocketBase "no matching record" (404) error. */
-function isNotFound(err: unknown): boolean {
-	return typeof err === 'object' && err !== null && 'status' in err && err.status === 404;
+
+interface ShelfContext {
+  userId: string,
+  collection: ShelfCollection
 }
 
-/** Internal-only signal for a 404 on `getFirstListItem`, caught before it escapes this module. */
-class RowNotFoundError extends Data.TaggedError('RowNotFoundError')<{}> {}
+
 
 export class PocketBaseShelfStorage implements ShelfStorage {
 	readonly #pb: ShelfPbClient;
@@ -73,69 +77,58 @@ export class PocketBaseShelfStorage implements ShelfStorage {
 		return id
 			? Effect.succeed(id)
 			: new ShelfAuthError({ message: 'PocketBaseShelfStorage: no authenticated user' });
-	}
+  }
+
+  #getContext = (): Effect.Effect<ShelfContext, ShelfAuthError> => Effect.all({
+    collection: Effect.succeed(this.#pb.collection(SHELVES_COLLECTION)),
+    userId: this.#userId()
+  });
+
 
 	/** Look up the signed-in user's row; fails with `RowNotFoundError` on a 404. */
-	#lookupRow(
-		collection: ShelfCollection,
-		userId: string
-	): Effect.Effect<ShelfRecord, RowNotFoundError | ShelfStorageError> {
-		return Effect.tryPromise({
-			try: () => collection.getFirstListItem(`user = ${JSON.stringify(userId)}`),
-			catch: (cause) =>
-				isNotFound(cause)
-					? new RowNotFoundError()
-					: new ShelfStorageError({ operation: 'load', message: 'PocketBase lookup failed', cause })
-		});
+	#lookupRow({ collection,	userId } : ShelfContext): Effect.Effect<ShelfRecord, RowNotFoundError | ShelfStorageError> {
+		return collection.getFirstListItem(`user = ${JSON.stringify(userId)}`)
 	}
 
 	load(): Effect.Effect<ShelfItem[], ShelfStorageError | ShelfAuthError> {
-		return Effect.gen(this, function* () {
-			const userId = yield* this.#userId();
-			const collection = this.#pb.collection(SHELVES_COLLECTION);
-			return yield* this.#lookupRow(collection, userId).pipe(
-				Effect.map((row) => {
-					this.#rowId = row.id;
-					return sanitizeItems(row.items);
-				}),
-				Effect.catchTag('RowNotFoundError', () => {
-					this.#rowId = null;
-					return Effect.succeed([] as ShelfItem[]);
-				})
-			);
-		});
+    return pipe(
+        this.#getContext(),
+        andThen(this.#lookupRow),
+  			map((row) => {
+  				this.#rowId = row.id;
+  				return sanitizeItems(row.items);
+  			}),
+  			catchTag('RowNotFoundError', () => {
+  				this.#rowId = null;
+  				return Effect.succeed([] as ShelfItem[]);
+  			})
+			)
 	}
 
 	save(items: readonly ShelfItem[]): Effect.Effect<void, ShelfStorageError | ShelfAuthError> {
-		return Effect.gen(this, function* () {
-			const userId = yield* this.#userId();
+    return Effect.gen(this, function* () {
+
+      const { userId, collection } = yield* this.#getContext();
 			const payload = [...items];
-			const collection = this.#pb.collection(SHELVES_COLLECTION);
+
 
 			// Upsert: look up the row if it isn't already known, else create it.
 			if (this.#rowId === null) {
-				yield* this.#lookupRow(collection, userId).pipe(
-					Effect.map((existing) => {
-						this.#rowId = existing.id;
-					}),
-					Effect.catchTag('RowNotFoundError', () => Effect.void)
+        yield* pipe(
+          this.#lookupRow({userId, collection}),
+					map((existing) => this.#rowId = existing.id),
+					catchTag('RowNotFoundError', () => Effect.void)
 				);
-			}
+      }
 
-			if (this.#rowId === null) {
-				const created = yield* Effect.tryPromise({
-					try: () => collection.create({ user: userId, items: payload }),
-					catch: (cause) =>
-						new ShelfStorageError({ operation: 'save', message: 'PocketBase create failed', cause })
-				});
-				this.#rowId = created.id;
-			} else {
-				yield* Effect.tryPromise({
-					try: () => collection.update(this.#rowId!, { items: payload }),
-					catch: (cause) =>
-						new ShelfStorageError({ operation: 'save', message: 'PocketBase update failed', cause })
-				});
-			}
+      yield* Effect.if({
+        onTrue: () => pipe(
+          collection.create({ user: userId, items: payload }),
+          map(( created ) => this.#rowId = created.id)
+        ),
+        onFalse: () =>  collection.update(this.#rowId!, { items: payload })
+      })(this.#rowId === null);
+
 		});
 	}
 }

@@ -19,7 +19,7 @@
  * without losing it to `Effect.runPromise`'s `FiberFailure` wrapping.
  */
 import { Cache, Effect, Exit, Layer, ManagedRuntime, RateLimiter } from 'effect';
-import { MusicBrainzProvider } from '$lib/catalog/musicbrainz';
+import { MusicBrainzProvider } from '$lib/catalog/musicBrainz/musicbrainz';
 import type { AlbumRef, CatalogError } from '$lib/catalog/provider';
 import { AlbumCatalog } from '$lib/catalog/service';
 

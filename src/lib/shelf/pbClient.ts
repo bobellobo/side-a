@@ -18,6 +18,8 @@
 import PocketBase from 'pocketbase';
 import { env } from '$env/dynamic/public';
 import type { ShelfPbClient } from './pocketbase';
+import { Data, Effect } from 'effect';
+import { ShelfStorageError } from './storage';
 
 /** Name of the env var holding the public HTTPS PocketBase URL. */
 export const POCKETBASE_URL_ENV = 'PUBLIC_POCKETBASE_URL';
@@ -44,7 +46,7 @@ export function isValidPocketBaseUrl(url: string | undefined): url is string {
 }
 
 /** The configured PocketBase URL, or `undefined` when unset/invalid. */
-export function pocketBaseUrl(): string | undefined {
+export const pocketBaseUrl = (): string | undefined => {
 	const url = env[POCKETBASE_URL_ENV]?.trim();
 	return isValidPocketBaseUrl(url) ? url : undefined;
 }
@@ -54,10 +56,16 @@ export function pocketBaseUrl(): string | undefined {
  * valid `PUBLIC_POCKETBASE_URL` is set (the app then runs local-only). Callers
  * treat `null` as "remote sync unavailable".
  */
-export function createPocketBase(url: string | undefined = pocketBaseUrl()): PocketBase | null {
-	if (!isValidPocketBaseUrl(url)) return null;
-	return new PocketBase(url);
-}
+export const createPocketBase = (url: string | undefined = pocketBaseUrl()): PocketBase | null =>
+  !isValidPocketBaseUrl(url) ? null : new PocketBase(url);;
+
+/** True for a PocketBase "no matching record" (404) error. */
+const isNotFound = (err: unknown): boolean =>
+  typeof err === 'object' && err !== null && 'status' in err && err.status === 404;
+
+
+/** Internal-only signal for a 404 on `getFirstListItem`, caught before it escapes this module. */
+export class RowNotFoundError extends Data.TaggedError('RowNotFoundError')<{}> {}
 
 /**
  * Adapt a real PocketBase client to the narrow `ShelfPbClient` the storage
@@ -70,13 +78,23 @@ export function toShelfPbClient(pb: PocketBase): ShelfPbClient {
 			const record = pb.authStore.record;
 			return { record: record ? { id: record.id } : null };
 		},
-		collection(name: string) {
+    collection(name: string) {
+
 			const service = pb.collection(name);
 			return {
-				getFirstListItem: (filter: string) => service.getFirstListItem(filter),
-				create: (data) => service.create(data),
-				update: (id, data) => service.update(id, data)
-			};
-		}
-	};
-}
+        getFirstListItem: (filter: string) => Effect.tryPromise({
+          try: () => service.getFirstListItem(filter),
+          catch: (cause) => isNotFound(cause) ?  new RowNotFoundError() :  new ShelfStorageError({ operation: 'load', message: 'PocketBase lookup failed', cause })
+        }),
+        create: (data) => Effect.tryPromise({
+          try: () => service.create(data),
+          catch: (cause) => new ShelfStorageError({ operation: 'save', message: 'PocketBase create failed', cause })
+        }),
+        update: (id, data) => Effect.tryPromise({
+          try: () => service.update(id, data),
+          catch: (cause) => new ShelfStorageError({ operation: 'save', message: 'PocketBase update failed', cause })
+        })
+			}
+    }
+  }
+};
